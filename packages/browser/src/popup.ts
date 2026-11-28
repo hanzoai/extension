@@ -1151,11 +1151,11 @@ document.addEventListener('DOMContentLoaded', () => {
     d.addEventListener('toggle', () => { if (d.open) onOpen[d.id]?.(); });
   });
 
-  // --- Linked to Hanzo: this browser as a source (HIP-1350). ---
+  // --- Linked to Hanzo: this browser as a machine (HIP-1350). ---
   const linkedStatus = document.getElementById('linked-status') as HTMLElement;
   const linkedLink = document.getElementById('linked-link') as HTMLButtonElement;
   const linkedUnlink = document.getElementById('linked-unlink') as HTMLButtonElement;
-  const linkedSources = document.getElementById('linked-sources') as HTMLElement;
+  const linkedMachines = document.getElementById('linked-machines') as HTMLElement;
   const linkedBeat = document.getElementById('linked-beat') as HTMLElement;
   const linkedOutbox = document.getElementById('linked-outbox') as HTMLElement;
 
@@ -1179,11 +1179,11 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!isAuthenticated) return;
     const { token } = await toBackground({ action: 'auth.getToken' });
     if (!token) return;
-    // The shared view of every source and account. The browser source is view-only here.
-    const { mountSources } = await import(/* the sources bundle, a file of this extension */ new URL('sources.js', location.href).href);
+    // The shared view of every linked machine and provider account. The browser machine is view-only here.
+    const { mountMachines } = await import(/* the machines bundle, a file of this extension */ new URL('machines.js', location.href).href);
     const options = { surface: 'extension', token, apiBase: API_BASE_URL, deviceId: st?.id, theme: 'dark' };
     if (linkedMount) linkedMount.update(options);
-    else linkedMount = mountSources(linkedSources, options);
+    else linkedMount = mountMachines(linkedMachines, options);
   }
 
   linkedLink.addEventListener('click', async () => {

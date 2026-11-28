@@ -1548,7 +1548,7 @@ body {
   gap: 8px;
 }
 
-.sec #linked-sources {
+.sec #linked-machines {
   position: relative;
   max-height: 320px;
   overflow: auto;

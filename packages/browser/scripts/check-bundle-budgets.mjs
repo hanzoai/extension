@@ -56,9 +56,9 @@ const BUDGETS = {
   'sidebar.js': 1082,
   // 65.5 — RAISED from 65 for the Linked to Hanzo section.
   'popup.js': 66,
-  // 712.7 — @hanzo/sources' shared view (gui runtime included), loaded only when
+  // 713.6 — @hanzo/machines' shared view (gui runtime included), loaded only when
   // the popup's Linked section opens.
-  'sources.js': 713,
+  'machines.js': 715,
   // 1084.3 — RAISED from 760 at 1.9.71: the new tab draws the one composer
   // every Hanzo surface draws (@hanzo/ui 8.27.0 -> 8.29.40, its `mind`, `mode`
   // and `chips`). By esbuild metafile against 756.7: @hanzo/ui +69.5KB (the
