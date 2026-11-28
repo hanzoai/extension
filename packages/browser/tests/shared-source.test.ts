@@ -118,7 +118,7 @@ function rig(reply: (url: string, init: RequestInit) => { status: number; body?:
 }
 
 const linkReply = (url: string, init: RequestInit) =>
-  url.endsWith('/v1/sources') && init.method === 'POST'
+  url.endsWith('/v1/machines') && init.method === 'POST'
     ? { status: 201, body: { id: ID, interval: 30, level: 'metadata' } }
     : { status: 200, body: { interval: 30, level: 'metadata', revoked: false } };
 
@@ -140,7 +140,7 @@ describe('link and heartbeat', () => {
     const { source, calls } = rig(linkReply);
     await source.link();
     const hb = calls[1];
-    expect(hb.url).toBe(`https://api.test/v1/sources/${ID}/heartbeat`);
+    expect(hb.url).toBe(`https://api.test/v1/machines/${ID}/heartbeat`);
     const body = JSON.parse(hb.init.body as string);
     expect(Object.keys(body).sort()).toEqual(['at', 'busy', 'providers', 'sig', 'version', 'zap']);
     expect(body.providers).toEqual([{ provider: 'claude', instance: 'claude-1', kind: 'login', state: 'ready', shared: false }]);

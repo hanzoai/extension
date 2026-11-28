@@ -378,7 +378,7 @@ Large, multi-phase — do it as a focused pass, never half-merged.
 
 The browser is a linked source of kind `browser` (HIP-1350, `packages/browser/src/shared/source.ts`).
 Sign-in is the extension's IAM session; the device key is an Ed25519 WebCrypto pair, private half
-non-extractable, in IndexedDB (`hanzo-source`). Register `POST /v1/sources`, then a signed heartbeat
+non-extractable, in IndexedDB (`hanzo-source`). Register `POST /v1/machines`, then a signed heartbeat
 on a `chrome.alarms`/`browser.alarms` period of 0.5 min (the 30 s floor of MV3 Chrome 120+; cloud
 reads 90 s as online; a worker that wakes late just beats late). The signed bytes are cloud's
 `beatMessage` in `apps/source/source.go`; the signature rides in the body as `sig`. A 410 forgets the

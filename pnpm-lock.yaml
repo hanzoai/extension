@@ -54,7 +54,7 @@ catalogs:
     '@hanzo/logo':
       specifier: 1.0.24
       version: 1.0.24
-    '@hanzo/sources':
+    '@hanzo/machines':
       specifier: 0.1.0
       version: 0.1.0
     '@hanzo/ui':
@@ -572,7 +572,7 @@ importers:
       '@hanzo/logo':
         specifier: 'catalog:'
         version: 1.0.24(react@19.2.8)
-      '@hanzo/sources':
+      '@hanzo/machines':
         specifier: 'catalog:'
         version: 0.1.0(@hanzo/design@0.5.44)(@hanzo/gui@8.3.5(react-dom@19.2.8(react@19.2.8))(react-native@0.86.2(@babel/core@7.29.6(supports-color@10.2.2))(@react-native/metro-config@0.86.2(@babel/core@7.29.6(supports-color@10.2.2))(supports-color@10.2.2))(@types/react@19.2.18)(react@19.2.8)(supports-color@10.2.2))(react@19.2.8))(@hanzo/i18n@0.5.4(react@19.2.8))(@hanzo/ui@8.29.40(ccbfcd8477642ea74192ad29eac384bc))(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
       '@hanzo/ui':
@@ -3032,6 +3032,16 @@ packages:
       react:
         optional: true
 
+  '@hanzo/machines@0.1.0':
+    resolution: {integrity: sha512-4vzNSeL2quGVNZOI4NKjNH++sVzpAbqkM3Hysv+zCM2lTIjc5V1YLQR2c0ifhl1la7IDVwpP2kFWaPdwe0B8ew==}
+    peerDependencies:
+      '@hanzo/design': '>=0.5.39'
+      '@hanzo/gui': ^8.3.5
+      '@hanzo/i18n': '>=0.5.5'
+      '@hanzo/ui': '>=8.33.5'
+      react: '>=19.2.8'
+      react-dom: '>=19.2.8'
+
   '@hanzo/observe@0.1.11':
     resolution: {integrity: sha512-PsCE+qaZdmXZVtkCJXFoDbTr5jJZuxctAEPOVk8LyvnRxfjPUVGW03Phu6N2OWyLDwyq0g4voySkO2h3tQzmYA==}
     peerDependencies:
@@ -3050,16 +3060,6 @@ packages:
         optional: true
       react:
         optional: true
-
-  '@hanzo/sources@0.1.0':
-    resolution: {integrity: sha512-05Tk5SDR+03ScTj3ryXtAeas6ytZ7LJ0fYFdgA4/C+AX49AW7HgKoclux4En6Y7NREHj4h0EMUY5rMgkfuPavw==}
-    peerDependencies:
-      '@hanzo/design': '>=0.5.39'
-      '@hanzo/gui': ^8.3.5
-      '@hanzo/i18n': '>=0.5.5'
-      '@hanzo/ui': '>=8.33.5'
-      react: '>=19.2.8'
-      react-dom: '>=19.2.8'
 
   '@hanzo/tokens@1.1.1':
     resolution: {integrity: sha512-T2kl+Rl0D7c3WdILc2RI3krPY23LBo78uWc93J7d6wKfI/B9Z9mw0CnY3FHmbN0hu2xyUs/AW8SoARPn3FOeHg==}
@@ -5464,6 +5464,7 @@ packages:
   '@secretlint/secretlint-rule-preset-recommend@10.2.2':
     resolution: {integrity: sha512-K3jPqjva8bQndDKJqctnGfwuAxU2n9XNCPtbXVI5JvC7FnQiNg/yWlQPbMUlBXtBoBGFYp08A94m6fvtc9v+zA==}
     engines: {node: '>=20.0.0'}
+    deprecated: Built into secretlint v14 and later. Remove this package; the rule id still works. https://github.com/secretlint/secretlint/blob/HEAD/docs/rules/preset-recommend.md
 
   '@secretlint/source-creator@10.2.2':
     resolution: {integrity: sha512-h6I87xJfwfUTgQ7irWq7UTdq/Bm1RuQ/fYhA3dtTIAop5BwSFmZyrchph4WcoEvbN460BWKmk4RYSvPElIIvxw==}
@@ -14327,6 +14328,15 @@ snapshots:
     optionalDependencies:
       react: 19.2.8
 
+  '@hanzo/machines@0.1.0(@hanzo/design@0.5.44)(@hanzo/gui@8.3.5(react-dom@19.2.8(react@19.2.8))(react-native@0.86.2(@babel/core@7.29.6(supports-color@10.2.2))(@react-native/metro-config@0.86.2(@babel/core@7.29.6(supports-color@10.2.2))(supports-color@10.2.2))(@types/react@19.2.18)(react@19.2.8)(supports-color@10.2.2))(react@19.2.8))(@hanzo/i18n@0.5.4(react@19.2.8))(@hanzo/ui@8.29.40(ccbfcd8477642ea74192ad29eac384bc))(react-dom@19.2.8(react@19.2.8))(react@19.2.8)':
+    dependencies:
+      '@hanzo/design': 0.5.44
+      '@hanzo/gui': 8.3.5(react-dom@19.2.8(react@19.2.8))(react-native@0.86.2(@babel/core@7.29.6(supports-color@10.2.2))(@react-native/metro-config@0.86.2(@babel/core@7.29.6(supports-color@10.2.2))(supports-color@10.2.2))(@types/react@19.2.18)(react@19.2.8)(supports-color@10.2.2))(react@19.2.8)
+      '@hanzo/i18n': 0.5.4(react@19.2.8)
+      '@hanzo/ui': 8.29.40(ccbfcd8477642ea74192ad29eac384bc)
+      react: 19.2.8
+      react-dom: 19.2.8(react@19.2.8)
+
   '@hanzo/observe@0.1.11(react@19.2.8)':
     dependencies:
       '@hanzo/event': 0.3.39(react@19.2.8)
@@ -14337,15 +14347,6 @@ snapshots:
     optionalDependencies:
       '@hanzogui/lucide-icons-2': 8.3.5(react-dom@19.2.8(react@19.2.8))(react-native-svg@15.15.5(react-native@0.86.2(@babel/core@7.29.6(supports-color@10.2.2))(@react-native/metro-config@0.86.2(@babel/core@7.29.6(supports-color@10.2.2))(supports-color@10.2.2))(@types/react@19.2.18)(react@19.2.8)(supports-color@10.2.2))(react@19.2.8))(react@19.2.8)
       react: 19.2.8
-
-  '@hanzo/sources@0.1.0(@hanzo/design@0.5.44)(@hanzo/gui@8.3.5(react-dom@19.2.8(react@19.2.8))(react-native@0.86.2(@babel/core@7.29.6(supports-color@10.2.2))(@react-native/metro-config@0.86.2(@babel/core@7.29.6(supports-color@10.2.2))(supports-color@10.2.2))(@types/react@19.2.18)(react@19.2.8)(supports-color@10.2.2))(react@19.2.8))(@hanzo/i18n@0.5.4(react@19.2.8))(@hanzo/ui@8.29.40(ccbfcd8477642ea74192ad29eac384bc))(react-dom@19.2.8(react@19.2.8))(react@19.2.8)':
-    dependencies:
-      '@hanzo/design': 0.5.44
-      '@hanzo/gui': 8.3.5(react-dom@19.2.8(react@19.2.8))(react-native@0.86.2(@babel/core@7.29.6(supports-color@10.2.2))(@react-native/metro-config@0.86.2(@babel/core@7.29.6(supports-color@10.2.2))(supports-color@10.2.2))(@types/react@19.2.18)(react@19.2.8)(supports-color@10.2.2))(react@19.2.8)
-      '@hanzo/i18n': 0.5.4(react@19.2.8)
-      '@hanzo/ui': 8.29.40(ccbfcd8477642ea74192ad29eac384bc)
-      react: 19.2.8
-      react-dom: 19.2.8(react@19.2.8)
 
   '@hanzo/tokens@1.1.1': {}
 

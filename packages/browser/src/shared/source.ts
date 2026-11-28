@@ -218,7 +218,7 @@ export function createSource(deps: SourceDeps) {
     const pair = await keyPair();
     const key = b64url(await crypto.subtle.exportKey('raw', pair.publicKey));
     const name = `${deps.browser.split(' ')[0]} (Hanzo extension)`;
-    const r = await call('POST', '/v1/sources', token, JSON.stringify({
+    const r = await call('POST', '/v1/machines', token, JSON.stringify({
       kind: 'browser', name, os: deps.browser, arch: await deps.arch(), version: deps.version, key,
     }));
     if (!r.ok || !r.json?.id) throw new Error(r.json?.error?.message ?? r.json?.error ?? `Link failed (${r.status}).`);
@@ -234,7 +234,7 @@ export function createSource(deps: SourceDeps) {
   async function unlink(): Promise<SourceStatus> {
     const { [LINK_KEY]: l } = await deps.storage.get([LINK_KEY]);
     if (l) {
-      const r = await call('DELETE', `/v1/sources/${encodeURIComponent(l.id)}`, await bearer());
+      const r = await call('DELETE', `/v1/machines/${encodeURIComponent(l.id)}`, await bearer());
       if (!r.ok && r.status !== 404 && r.status !== 410) throw new Error(`Unlink failed (${r.status}).`);
     }
     await forget();
@@ -256,7 +256,7 @@ export function createSource(deps: SourceDeps) {
       const pair = await keyPair();
       const beat: Beat = { at, version: deps.version, zap: '', providers: await detectProviders(deps.has), busy: 0 };
       const body = JSON.stringify({ ...beat, sig: await signBeat(pair.privateKey, l.id, beat) });
-      const r = await call('POST', `/v1/sources/${encodeURIComponent(l.id)}/heartbeat`, token, body);
+      const r = await call('POST', `/v1/machines/${encodeURIComponent(l.id)}/heartbeat`, token, body);
       if (r.status === 410) return await forget();
       const prev = { body, at };
       if (!r.ok) {
