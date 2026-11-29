@@ -240,10 +240,10 @@ class LoopbackIamServer {
     if (url.pathname === '/.well-known/openid-configuration') {
       return sendJson(200, {
         issuer: this.baseUrl,
-        authorization_endpoint: `${this.baseUrl}/login/oauth/authorize`,
-        token_endpoint: `${this.baseUrl}/api/login/oauth/access_token`,
+        authorization_endpoint: `${this.baseUrl}/v1/iam/oauth/authorize`,
+        token_endpoint: `${this.baseUrl}/v1/iam/oauth/token`,
         jwks_uri: `${this.baseUrl}/.well-known/jwks`,
-        userinfo_endpoint: `${this.baseUrl}/api/userinfo`,
+        userinfo_endpoint: `${this.baseUrl}/v1/iam/oauth/userinfo`,
       });
     }
 
@@ -271,7 +271,6 @@ class LoopbackIamServer {
     }
 
     if (
-      url.pathname === '/api/login/oauth/access_token' ||
       url.pathname === '/v1/iam/oauth/token' ||
       url.pathname === '/oauth/token'
     ) {
@@ -332,7 +331,6 @@ class LoopbackIamServer {
     }
 
     if (
-      url.pathname === '/api/userinfo' ||
       url.pathname === '/v1/iam/oauth/userinfo' ||
       url.pathname === '/oauth/userinfo'
     ) {
@@ -488,10 +486,10 @@ describe('2. Hanzo ID OAuth2 + PKCE end-to-end sign-in QA', () => {
         at: Date.now(),
         doc: {
           issuer: iam.baseUrl,
-          authorization_endpoint: `${iam.baseUrl}/login/oauth/authorize`,
-          token_endpoint: `${iam.baseUrl}/api/login/oauth/access_token`,
+          authorization_endpoint: `${iam.baseUrl}/v1/iam/oauth/authorize`,
+          token_endpoint: `${iam.baseUrl}/v1/iam/oauth/token`,
           jwks_uri: `${iam.baseUrl}/.well-known/jwks`,
-          userinfo_endpoint: `${iam.baseUrl}/api/userinfo`,
+          userinfo_endpoint: `${iam.baseUrl}/v1/iam/oauth/userinfo`,
         },
       },
     };
