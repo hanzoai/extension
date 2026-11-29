@@ -128,9 +128,24 @@ export function findEngineBinary(engine: Exclude<BrowserEngine, 'extension'> = '
     '/Applications/Chromium.app/Contents/MacOS/Chromium',
   ].filter(Boolean) as string[];
 
+  const directSnapChrome = '/snap/chromium/current/usr/lib/chromium-browser/chrome';
+  const unwrapSnapShim = (candidate: string): string => {
+    if (!fs.existsSync(directSnapChrome)) return candidate;
+    try {
+      const stat = fs.statSync(candidate);
+      if (stat.size > 0 && stat.size < 512) {
+        const snippet = fs.readFileSync(candidate, 'utf8');
+        if (snippet.includes('snap run chromium')) return directSnapChrome;
+      }
+    } catch { /* ignore */ }
+    return candidate;
+  };
+
   for (const c of chromeCandidates) {
-    if (fs.existsSync(c)) return c;
+    if (fs.existsSync(c)) return unwrapSnapShim(c);
   }
+
+  if (fs.existsSync(directSnapChrome)) return directSnapChrome;
 
   const fromPath = whichBinary(['google-chrome-stable', 'google-chrome', 'chromium', 'chromium-browser']);
   if (fromPath) return fromPath;

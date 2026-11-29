@@ -16,11 +16,19 @@ if (fs.existsSync(extPageJs)) {
 
 fs.rmSync(distDir, { recursive: true, force: true });
 
-const tscBin = createRequire(import.meta.url).resolve('typescript/bin/tsc');
-execFileSync(process.execPath, [tscBin, '-p', path.join(pkgDir, 'tsconfig.json')], {
-  cwd: pkgDir,
-  stdio: 'inherit',
-});
+const tsgoBin = path.resolve(pkgDir, '../../node_modules/tsgo/bin/tsc');
+if (fs.existsSync(tsgoBin)) {
+  execFileSync(tsgoBin, ['-p', path.join(pkgDir, 'tsconfig.json')], {
+    cwd: pkgDir,
+    stdio: 'inherit',
+  });
+} else {
+  const tscBin = createRequire(import.meta.url).resolve('typescript/bin/tsc');
+  execFileSync(process.execPath, [tscBin, '-p', path.join(pkgDir, 'tsconfig.json')], {
+    cwd: pkgDir,
+    stdio: 'inherit',
+  });
+}
 
 const cliPath = path.join(distDir, 'cli.js');
 if (fs.existsSync(cliPath)) {

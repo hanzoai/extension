@@ -22,7 +22,7 @@
     "dist"
   ],
   "scripts": {
-    "build": "node scripts/build.mjs",
+    "build": "node --no-warnings=ExperimentalWarning scripts/build.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
