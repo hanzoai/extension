@@ -9,6 +9,7 @@
  * Never logs or returns cookie values, passwords, or secrets.
  */
 
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -43,21 +44,100 @@ export interface ZapBrowserEntry {
   attrs?: Record<string, string>;
 }
 
-export function defaultZapSocketPath(): string {
-  if (process.env.ZAP_SOCK) return process.env.ZAP_SOCK;
-  if (process.env.HANZO_ZAP_SOCK) return process.env.HANZO_ZAP_SOCK;
-  if (process.platform === 'win32') {
-    if (process.env.ZAP_PIPE) return process.env.ZAP_PIPE;
-    if (process.env.HANZO_ZAP_PIPE) return process.env.HANZO_ZAP_PIPE;
-    let username = process.env.USERNAME || process.env.USER || '';
-    if (!username) {
-      try {
-        username = os.userInfo().username;
-      } catch {
-        username = '';
-      }
+/**
+ * 64-bit FNV-1a over UTF-16LE code units, matching `zap-proto/zapd/src/os/windows.rs` (`address(dir)`).
+ */
+export function fnv1a64Utf16leHex(value: string): string {
+  const bytes = Buffer.from(value, 'utf16le');
+  let h = 0xcbf29ce484222325n;
+  for (const b of bytes) {
+    h ^= BigInt(b);
+    h = BigInt.asUintN(64, h * 0x100000001b3n);
+  }
+  return h.toString(16).padStart(16, '0');
+}
+
+/**
+ * Windows ZAP runtime directory, matching `zap-proto/zapd/src/elect.rs` (`runtime_dir()`).
+ */
+export function windowsZapRuntimeDir(env: NodeJS.ProcessEnv = process.env, homeDir = os.homedir()): string {
+  if (env.XDG_RUNTIME_DIR) {
+    return path.win32.join(env.XDG_RUNTIME_DIR, 'zap');
+  }
+  return path.win32.join(homeDir || '.', '.zap', 'run');
+}
+
+let cachedWindowsSid: string | null | undefined;
+
+function currentWindowsSid(): string | null {
+  if (cachedWindowsSid !== undefined) return cachedWindowsSid;
+  try {
+    const sysRoot = process.env.SystemRoot || 'C:\\Windows';
+    const whoami = path.win32.join(sysRoot, 'System32', 'whoami.exe');
+    const out = execFileSync(whoami, ['/user', '/fo', 'csv', '/nh'], {
+      encoding: 'utf8',
+      timeout: 2000,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    const match = out.match(/\b(S-1-\d+(?:-\d+)+)\b/);
+    cachedWindowsSid = match ? match[1] : null;
+  } catch {
+    cachedWindowsSid = null;
+  }
+  return cachedWindowsSid;
+}
+
+export interface ResolveWindowsZapPipeOptions {
+  env?: NodeJS.ProcessEnv;
+  homeDir?: string;
+  sid?: string | null;
+  pipeEntries?: string[];
+}
+
+/**
+ * Resolves `\\.\pipe\zapd-<user SID>-<16-hex FNV-1a64 of UTF-16LE runtime dir>`
+ * matching `zap-proto/zapd/src/os/windows.rs`.
+ */
+export function resolveWindowsZapPipePath(opts: ResolveWindowsZapPipeOptions = {}): string {
+  const env = opts.env ?? process.env;
+  if (env.ZAP_PIPE) return normalizeSocketPath(env.ZAP_PIPE);
+  if (env.HANZO_ZAP_PIPE) return normalizeSocketPath(env.HANZO_ZAP_PIPE);
+
+  const runtimeDir = windowsZapRuntimeDir(env, opts.homeDir ?? os.homedir());
+  const hashHex = fnv1a64Utf16leHex(runtimeDir);
+  const sid = opts.sid !== undefined ? opts.sid : currentWindowsSid();
+  if (sid) {
+    return `\\\\.\\pipe\\zapd-${sid}-${hashHex}`;
+  }
+
+  // Fallback when whoami.exe is unavailable (e.g. minimal Windows containers):
+  // match a live pipe in \\.\pipe scoped to this runtime-dir FNV-1a64 suffix if unique.
+  try {
+    const entries = opts.pipeEntries ?? fs.readdirSync('\\\\.\\pipe');
+    const suffixRe = new RegExp(`^zapd-(?:S-1-\\d+(?:-\\d+)+|unknown)-${hashHex}$`, 'i');
+    const matches = entries
+      .map((e) => {
+        const idx = e.lastIndexOf('\\');
+        return idx >= 0 ? e.slice(idx + 1) : e;
+      })
+      .filter((name) => suffixRe.test(name));
+    if (matches.length === 1) {
+      return `\\\\.\\pipe\\${matches[0]}`;
     }
-    return username ? `\\\\.\\pipe\\zapd-${username}` : '\\\\.\\pipe\\zapd';
+  } catch {
+    // ignore pipe enumeration errors
+  }
+
+  return `\\\\.\\pipe\\zapd-unknown-${hashHex}`;
+}
+
+export function defaultZapSocketPath(): string {
+  if (process.env.ZAP_SOCK) return normalizeSocketPath(process.env.ZAP_SOCK);
+  if (process.env.ZAP_SOCKET) return normalizeSocketPath(process.env.ZAP_SOCKET);
+  if (process.env.HANZO_ZAP_SOCK) return normalizeSocketPath(process.env.HANZO_ZAP_SOCK);
+  if (process.platform === 'win32') {
+    return resolveWindowsZapPipePath();
   }
   const uid = typeof process.getuid === 'function' ? process.getuid() : 1000;
   const xdg = process.env.XDG_RUNTIME_DIR || `/run/user/${uid}`;

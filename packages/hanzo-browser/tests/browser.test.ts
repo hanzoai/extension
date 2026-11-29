@@ -167,7 +167,7 @@ describe('@hanzo/browser WebMCP, Shadow-DOM SVG, ZAP router & headless native CD
 
       const p = defaultZapSocketPath();
       if (process.platform === 'win32') {
-        expect(p).toMatch(/^\\\\\.\\pipe\\zapd/);
+        expect(p).toMatch(/^\\\\\.\\pipe\\zapd-(?:S-1-\d+(?:-\d+)+|unknown)-[0-9a-f]{16}$/);
       } else {
         expect(p).toContain('zapd.sock');
       }
@@ -176,6 +176,10 @@ describe('@hanzo/browser WebMCP, Shadow-DOM SVG, ZAP router & headless native CD
       expect(defaultZapSocketPath()).toBe('/custom/test.sock');
 
       delete process.env.ZAP_SOCK;
+      process.env.ZAP_SOCKET = '//./pipe/zapd-env';
+      expect(defaultZapSocketPath()).toBe('\\\\.\\pipe\\zapd-env');
+      delete process.env.ZAP_SOCKET;
+
       process.env.HANZO_ZAP_SOCK = '/custom/hanzo.sock';
       expect(defaultZapSocketPath()).toBe('/custom/hanzo.sock');
 
@@ -192,11 +196,36 @@ describe('@hanzo/browser WebMCP, Shadow-DOM SVG, ZAP router & headless native CD
     }
   });
 
-  it('normalizes Windows named pipe paths correctly including //./pipe/ syntax', () => {
+  it('normalizes Windows named pipe paths and computes zapd <SID>-<fnv1a64> addresses', async () => {
+    const { fnv1a64Utf16leHex, resolveWindowsZapPipePath, windowsZapRuntimeDir } = await import('../src/zap.js');
     expect(normalizeSocketPath('//./pipe/zapd-alice')).toBe('\\\\.\\pipe\\zapd-alice');
     expect(normalizeSocketPath('//./pipe/zapd')).toBe('\\\\.\\pipe\\zapd');
     expect(normalizeSocketPath('\\\\.\\pipe\\zapd-bob')).toBe('\\\\.\\pipe\\zapd-bob');
     expect(normalizeSocketPath('/run/user/1000/zap/zapd.sock')).toBe('/run/user/1000/zap/zapd.sock');
+
+    const home = 'C:\\Users\\Alice';
+    const rtDir = windowsZapRuntimeDir({}, home);
+    expect(rtDir).toBe('C:\\Users\\Alice\\.zap\\run');
+    const hash = fnv1a64Utf16leHex(rtDir);
+    expect(hash).toMatch(/^[0-9a-f]{16}$/);
+
+    const sid = 'S-1-5-21-111111111-222222222-333333333-1001';
+    expect(resolveWindowsZapPipePath({ env: {}, homeDir: home, sid })).toBe(`\\\\.\\pipe\\zapd-${sid}-${hash}`);
+
+    // Fallback discovery in \\.\pipe when SID lookup is unavailable
+    expect(
+      resolveWindowsZapPipePath({
+        env: {},
+        homeDir: home,
+        sid: null,
+        pipeEntries: [`zapd-${sid}-${hash}`, 'other-pipe'],
+      }),
+    ).toBe(`\\\\.\\pipe\\zapd-${sid}-${hash}`);
+
+    // Fallback matches zapd's "unknown" token_sid fallback when no pipe is open yet
+    expect(resolveWindowsZapPipePath({ env: {}, homeDir: home, sid: null, pipeEntries: [] })).toBe(
+      `\\\\.\\pipe\\zapd-unknown-${hash}`,
+    );
   });
 
   it('speaks HIP-0069 ZAP router wire protocol and falls back to hanzo.getCookies without leaking values', async () => {
