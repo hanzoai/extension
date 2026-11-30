@@ -89,6 +89,7 @@ describe('@hanzo/browser WebMCP, Shadow-DOM SVG, ZAP router & headless native CD
   });
 
   afterAll(async () => {
+    server.closeAllConnections?.();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
 
