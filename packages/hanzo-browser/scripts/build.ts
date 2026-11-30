@@ -18,7 +18,7 @@ fs.rmSync(distDir, { recursive: true, force: true });
 
 const tsgoBin = path.resolve(pkgDir, '../../node_modules/tsgo/bin/tsc');
 if (fs.existsSync(tsgoBin)) {
-  execFileSync(tsgoBin, ['-p', path.join(pkgDir, 'tsconfig.json')], {
+  execFileSync(process.execPath, [tsgoBin, '-p', path.join(pkgDir, 'tsconfig.json')], {
     cwd: pkgDir,
     stdio: 'inherit',
   });
