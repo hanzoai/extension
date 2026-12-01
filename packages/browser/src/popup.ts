@@ -727,7 +727,9 @@ document.addEventListener('DOMContentLoaded', () => {
         ? 'Waiting for local router'
         : 'Connecting…';
       setStatus(zapStatus, zapDetail, zap.connected, text);
-      zapPair.hidden = zap.connected || (zap.paired && zap.error !== 'mismatch');
+      const hidePair = !!(zap.connected || (zap.paired && zap.error !== 'mismatch'));
+      zapPair.hidden = hidePair;
+      zapPair.style.display = hidePair ? 'none' : '';
 
       const n = zap.mcpConsumers || 1;
       const clients = `${n} client${n === 1 ? '' : 's'}`;
@@ -756,9 +758,10 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     // WebGPU
-    chrome.runtime.sendMessage({ action: 'runLocalAI', prompt: '' }, (response) => {
+    chrome.runtime.sendMessage({ action: 'checkWebGPU' }, (response) => {
       if (chrome.runtime.lastError) return;
-      setStatus(gpuStatus, gpuDetail, !!response?.success, response?.success ? 'Available' : 'Not available');
+      const ok = !!(response?.available || response?.success);
+      setStatus(gpuStatus, gpuDetail, ok, ok ? (response?.adapter && response.adapter !== 'Unknown GPU' ? response.adapter : 'Available') : 'Not available');
     });
   }
 

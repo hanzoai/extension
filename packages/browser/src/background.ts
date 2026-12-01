@@ -730,11 +730,11 @@ async function handleMessage(request: any, sender: chrome.runtime.MessageSender,
 
     // --- Bridge status ---
     case 'bridge.status': {
-      const bridgeConnected = cdpBridge.isBridgeConnected();
+      const bridgeConnected = zap.state.connected || cdpBridge.isBridgeConnected();
       sendResponse({
         success: true,
         connected: bridgeConnected,
-        browsers: bridgeConnected ? [detectBrowser()] : [],
+        browsers: bridgeConnected ? [zap.state.providerId || detectBrowser()] : [],
       });
       break;
     }
