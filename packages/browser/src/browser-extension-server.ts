@@ -25,11 +25,12 @@ export class BrowserExtensionServer extends EventEmitter {
 
         this.wss = new WebSocketServer({
             port,
+            host: '127.0.0.1',
             path: '/browser-extension'
         });
 
         this.setupWebSocket();
-        console.log(`[Hanzo] Browser extension server listening on ws://localhost:${port}/browser-extension`);
+        console.log(`[Hanzo] Browser extension server listening on ws://127.0.0.1:${port}/browser-extension`);
     }
 
     private setupWebSocket() {

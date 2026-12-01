@@ -1572,3 +1572,5 @@ body {
   white-space: pre-wrap;
   word-break: break-all;
 }
+
+.pair-card[hidden], [hidden] { display: none !important; }
