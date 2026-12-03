@@ -21,7 +21,7 @@ import type { ControlSession } from './shared/types.js';
 import { startZap } from './shared/zap.js';
 import { startAgent } from './shared/agent.js';
 import { cookieChecker, startSource } from './shared/source.js';
-import { fetchAllUsage } from './shared/usage.js';
+import { fetchAllUsage, syncUsageToHanzo } from './shared/usage.js';
 import { SOURCE_CAPS, rememberUsage, withSourceMethods } from './shared/source-zap.js';
 import {
   login as sharedLogin,
@@ -2603,6 +2603,22 @@ browser.runtime.onMessage.addListener((request: any, sender: any, sendResponse: 
           const providers = await fetchAllUsage();
           await rememberUsage(browser.storage.local, providers).catch(() => {});
           sendResponse({ success: true, providers });
+        } catch (e: any) {
+          sendResponse({ success: false, error: e.message });
+        }
+        break;
+      }
+
+      case 'usage.sync': {
+        try {
+          const providers = Array.isArray(request.providers) ? request.providers : await fetchAllUsage();
+          await rememberUsage(browser.storage.local, providers).catch(() => {});
+          const sync = await syncUsageToHanzo({
+            providers,
+            getToken: () => sharedGetValidAccessToken(ffAdapter.storage).catch(() => null),
+            machine: typeof request.machine === 'string' ? request.machine : undefined,
+          });
+          sendResponse({ success: true, providers, ...sync });
         } catch (e: any) {
           sendResponse({ success: false, error: e.message });
         }
