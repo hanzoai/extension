@@ -35,37 +35,41 @@ export interface ChatGptUsageInfo {
 
 /** Check if user has an active session on chatgpt.com */
 export async function getChatGptSession(): Promise<ChatGptSession> {
+  const toSession = (data: any): ChatGptSession => ({
+    authenticated: true,
+    user: data.user ? {
+      id: data.user.id || '',
+      name: data.user.name || '',
+      email: data.user.email || '',
+      image: data.user.image || data.user.picture,
+    } : undefined,
+    accessToken: data.accessToken,
+    expires: data.expires,
+    planType: data.planType || data.plan_type || 'plus',
+  });
+
   try {
     // Check if any chatgpt tab is open first
-    const tabs = await chrome.tabs.query({ url: '*://chatgpt.com/*' });
-    if (tabs.length > 0 && tabs[0].id) {
-      const results = await chrome.scripting.executeScript({
-        target: { tabId: tabs[0].id },
-        func: async () => {
-          try {
-            const res = await fetch('/api/auth/session');
-            if (!res.ok) return null;
-            return await res.json();
-          } catch {
-            return null;
-          }
-        },
-      });
-      const data = results?.[0]?.result;
-      if (data?.accessToken) {
-        return {
-          authenticated: true,
-          user: data.user ? {
-            id: data.user.id || '',
-            name: data.user.name || '',
-            email: data.user.email || '',
-            image: data.user.image || data.user.picture,
-          } : undefined,
-          accessToken: data.accessToken,
-          expires: data.expires,
-          planType: 'plus',
-        };
-      }
+    if (typeof chrome !== 'undefined' && chrome.tabs?.query && chrome.scripting?.executeScript) {
+      try {
+        const tabs = await chrome.tabs.query({ url: '*://chatgpt.com/*' });
+        if (tabs.length > 0 && tabs[0].id) {
+          const results = await chrome.scripting.executeScript({
+            target: { tabId: tabs[0].id },
+            func: async () => {
+              try {
+                const res = await fetch('/api/auth/session');
+                if (!res.ok) return null;
+                return await res.json();
+              } catch {
+                return null;
+              }
+            },
+          });
+          const data = results?.[0]?.result;
+          if (data?.accessToken) return toSession(data);
+        }
+      } catch { /* fall through to direct background fetch */ }
     }
 
     // Direct background fetch fallback
@@ -88,18 +92,7 @@ export async function getChatGptSession(): Promise<ChatGptSession> {
       return { authenticated: false, error: 'No active session token on chatgpt.com' };
     }
 
-    return {
-      authenticated: true,
-      user: data.user ? {
-        id: data.user.id || '',
-        name: data.user.name || '',
-        email: data.user.email || '',
-        image: data.user.image || data.user.picture,
-      } : undefined,
-      accessToken: data.accessToken,
-      expires: data.expires,
-      planType: 'plus',
-    };
+    return toSession(data);
   } catch (err: any) {
     return {
       authenticated: false,
@@ -111,8 +104,11 @@ export async function getChatGptSession(): Promise<ChatGptSession> {
 /** Fetch detailed usage and rate limits from ChatGPT backend */
 export async function getChatGptUsage(): Promise<ChatGptUsageInfo | null> {
   try {
+    const session = await getChatGptSession().catch(() => null);
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    if (session?.accessToken) headers.Authorization = `Bearer ${session.accessToken}`;
     const res = await fetch('https://chatgpt.com/backend-api/wham/usage', {
-      headers: { Accept: 'application/json' },
+      headers,
       credentials: 'include',
     });
     if (!res.ok) return null;

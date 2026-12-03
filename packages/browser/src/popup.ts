@@ -1274,7 +1274,7 @@ document.addEventListener('DOMContentLoaded', () => {
       .join('');
   }
 
-  function loadUsage() {
+  function loadUsage(sync = false) {
     if (!usageList) return;
     usageList.innerHTML = '<div style="font-size:11px;color:var(--text-muted,#888);">Loading…</div>';
     chrome.runtime.sendMessage({ action: 'usage.fetch' }, (resp) => {
@@ -1283,6 +1283,16 @@ document.addEventListener('DOMContentLoaded', () => {
         return;
       }
       renderUsage(resp.providers as ProviderUsageLite[]);
+      if (sync) {
+        chrome.runtime.sendMessage({ action: 'usage.sync', providers: resp.providers }, (s) => {
+          if (chrome.runtime.lastError || !s?.synced) return;
+          const span = usageRefresh?.querySelector('span');
+          if (span) {
+            span.textContent = 'Synced';
+            setTimeout(() => { span.textContent = 'Refresh'; }, 1500);
+          }
+        });
+      }
     });
   }
 
@@ -1294,7 +1304,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const badge = document.getElementById('chatgpt-plan-badge');
       if (resp?.success && resp.session?.authenticated) {
         const user = resp.session.user?.name || resp.session.user?.email || 'Logged in';
-        const plan = (resp.session.plan_type || 'plus').toUpperCase();
+        const plan = (resp.session.planType || resp.session.plan_type || 'plus').toUpperCase();
         if (label) label.textContent = `${user} · Active Web Session`;
         if (badge) badge.textContent = plan;
       } else {
@@ -1323,7 +1333,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   usageRefresh?.addEventListener('click', () => {
-    loadUsage();
+    loadUsage(true);
     refreshConnectedAccounts();
   });
 

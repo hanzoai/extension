@@ -31,7 +31,7 @@ import { LASTPASS_METHODS, handleLastPass } from './shared/lastpass.js';
 import { defaultWebMCPTracker, injectWebMCPOnCommitted } from './shared/webmcp.js';
 import { unwrapEvaluateResult } from './shared/tab-id.js';
 import * as auth from './auth';
-import { fetchAllUsage } from './shared/usage.js';
+import { fetchAllUsage, syncUsageToHanzo } from './shared/usage.js';
 import { SOURCE_CAPS, rememberUsage, withSourceMethods } from './shared/source-zap.js';
 import { getChatGptSession, getChatGptUsage } from './shared/chatgpt-web.js';
 import { discoverLocalNodes } from './shared/local-discovery.js';
@@ -1709,6 +1709,24 @@ async function handleMessage(request: any, sender: chrome.runtime.MessageSender,
       break;
     }
 
+    case 'usage.sync': {
+      (async () => {
+        try {
+          const providers = Array.isArray(request.providers) ? request.providers : await fetchAllUsage();
+          await rememberUsage(chrome.storage.local, providers).catch(() => {});
+          const sync = await syncUsageToHanzo({
+            providers,
+            getToken: () => auth.getValidAccessToken().catch(() => null),
+            machine: typeof request.machine === 'string' ? request.machine : undefined,
+          });
+          sendResponse({ success: true, providers, ...sync });
+        } catch (e: any) {
+          sendResponse({ success: false, error: e.message });
+        }
+      })();
+      break;
+    }
+
     // --- ChatGPT Web session & usage ---
     case 'chatgpt.session': {
       (async () => {
@@ -1770,6 +1788,8 @@ const BROWSER_CAPS = [
   'browser.1password',
   'browser.vault',
   ...SOURCE_CAPS,
+  'usage.fetchAll',
+  'usage.sync',
 ];
 // provider.accounts and usage.report (HIP-1350): state and metadata only.
 const browserDispatch = withSourceMethods(
