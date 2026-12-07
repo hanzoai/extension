@@ -1,7 +1,7 @@
 // CDP Bridge for hanzo-mcp Browser Tool Integration
 // Enables Playwright to control browser via Chrome DevTools Protocol
 import { ActionRateLimiter, debugLog, loadDebugFlagFromStorage } from './runtime-guard';
-import { parseTabId } from './shared/tab-id.js';
+import { parseTabId, findActiveTab, createTabOrWindow } from './shared/tab-id.js';
 import { pickEvaluable, wrapEvaluable } from './shared/evaluable.js';
 import { detail, shrink } from './shared/shrink.js';
 import { DRIVE, drive } from './shared/drive.js';
@@ -512,7 +512,7 @@ export class CDPBridge {
         }
 
         case 'Target.createTarget': {
-          const tab = await chrome.tabs.create({ url: params?.url || 'about:blank' });
+          const tab = await createTabOrWindow<chrome.tabs.Tab>(chrome as any, params?.url || 'about:blank');
           return { id, result: { targetId: `tab-${tab.id}`, tabId: tab.id } };
         }
 
@@ -605,8 +605,13 @@ export class CDPBridge {
       // getTargets, plain numeric string. Without explicit targeting fall
       // back to the active tab in the focused window — which is fragile when
       // the user has many windows open. Always prefer explicit ids.
-      const tabId = parseTabId(params?.tabId ?? params?.targetId)
-                    ?? await this.getActiveTabId();
+      let tabId: number | null = parseTabId(params?.tabId ?? params?.targetId)
+        ?? await this.getActiveTabId().catch(() => null);
+      if (tabId === null && (method === 'hanzo.navigate' || method === 'Page.navigate') && params?.url) {
+        const created = await createTabOrWindow<chrome.tabs.Tab>(chrome as any, 'about:blank');
+        tabId = created.id ?? null;
+      }
+      if (tabId === null) throw new Error('No active tab');
 
       if (WEBMCP_METHODS.has(method)) {
         if (method.endsWith('.list')) return { id, result: await webMcpList(chrome, tabId, params || {}) };
@@ -878,15 +883,9 @@ export class CDPBridge {
   }
   
   private async getActiveTabId(): Promise<number> {
-    return new Promise((resolve, reject) => {
-      chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-        if (tabs[0]?.id) {
-          resolve(tabs[0].id);
-        } else {
-          reject(new Error('No active tab'));
-        }
-      });
-    });
+    const tab = await findActiveTab<chrome.tabs.Tab>(chrome as any);
+    if (tab?.id !== undefined) return tab.id;
+    throw new Error('No active tab');
   }
   
   private async getTargets(): Promise<{ targetInfos: any[] }> {

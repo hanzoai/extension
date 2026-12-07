@@ -328,6 +328,11 @@ describe('Tabs are chrome.tabs on both browsers', () => {
       expect(src).toContain("case 'Target.activateTarget'");
       expect(src).toMatch(/targetId: `tab-\$\{\w+\.id\}`/);
     });
+
+    it(`${name} uses findActiveTab and createTabOrWindow for zero-window resilience`, () => {
+      expect(src).toMatch(/findActiveTab/);
+      expect(src).toMatch(/createTabOrWindow/);
+    });
   }
 });
 
