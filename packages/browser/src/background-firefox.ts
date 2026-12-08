@@ -35,7 +35,7 @@ import {
   firefoxAdapter,
   type BrowserAdapter,
 } from './shared/auth.js';
-import { parseTabId, unwrapEvaluateResult } from './shared/tab-id.js';
+import { parseTabId, unwrapEvaluateResult, findActiveTab, createTabOrWindow } from './shared/tab-id.js';
 import { detail, shrink } from './shared/shrink.js';
 import { DRIVE, drive, driveMessage } from './shared/drive.js';
 import { recordPick } from './shared/inspect.js';
@@ -114,7 +114,7 @@ class HanzoFirefoxExtension {
       const tab = tabs[params.tabIndex as number];
       if (tab) return tab;
     }
-    const [activeTab] = await browser.tabs.query({ active: true, currentWindow: true });
+    const activeTab = await findActiveTab<chrome.tabs.Tab>(browser as any);
     if (activeTab) return activeTab;
     throw new Error('No active tab');
   }
@@ -201,8 +201,13 @@ class HanzoFirefoxExtension {
 
     // The snapshot → ref engine: the same code Chrome runs (shared/drive.ts).
     if (DRIVE.has(method)) {
-      if (!tabId) throw new Error('No active tab');
-      return drive(browser, tabId, method, params);
+      let targetTabId = tabId;
+      if (!targetTabId && method === 'hanzo.navigate' && params.url) {
+        const created = await createTabOrWindow<chrome.tabs.Tab>(browser as any, 'about:blank');
+        targetTabId = created.id;
+      }
+      if (!targetTabId) throw new Error('No active tab');
+      return drive(browser, targetTabId, method, params);
     }
 
     switch (method) {
@@ -222,7 +227,7 @@ class HanzoFirefoxExtension {
       }
 
       case 'Target.createTarget': {
-        const newTab = await browser.tabs.create({ url: (params.url as string) || 'about:blank' });
+        const newTab = await createTabOrWindow<chrome.tabs.Tab>(browser as any, (params.url as string) || 'about:blank');
         return { targetId: `tab-${newTab.id}`, tabId: newTab.id };
       }
 
@@ -292,9 +297,10 @@ class HanzoFirefoxExtension {
       // Navigation
       // =====================================================================
       case 'Page.navigate': {
-        if (!tabId) throw new Error('No active tab');
-        this.notifyOverlay(tabId, 'ai.control.status', { text: `Navigating to ${params.url}` });
-        await browser.tabs.update(tabId, { url: params.url as string });
+        const navTabId = tabId ?? (params.url ? (await createTabOrWindow<chrome.tabs.Tab>(browser as any, 'about:blank')).id : undefined);
+        if (!navTabId) throw new Error('No active tab');
+        this.notifyOverlay(navTabId, 'ai.control.status', { text: `Navigating to ${params.url}` });
+        await browser.tabs.update(navTabId, { url: params.url as string });
         return { frameId: 'main' };
       }
 
@@ -1558,7 +1564,7 @@ class HanzoFirefoxExtension {
   }
 
   async getActiveTabId(): Promise<number | null> {
-    const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+    const tab = await findActiveTab<chrome.tabs.Tab>(browser as any);
     return tab?.id ?? null;
   }
 

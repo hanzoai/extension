@@ -1,8 +1,10 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   parseTabId,
   tabTarget,
   unwrapEvaluateResult,
+  findActiveTab,
+  createTabOrWindow,
 } from '../src/shared/tab-id.js';
 
 describe('parseTabId', () => {
@@ -173,5 +175,98 @@ describe('unwrapEvaluateResult', () => {
   it('regression: 1+1 case (the bug from 1.8.1)', () => {
     // Sanity: the path that broke in 1.8.1 (returned {}) now returns 2.
     expect(unwrapEvaluateResult({ result: { value: 2 } })).toBe(2);
+  });
+});
+
+describe('findActiveTab', () => {
+  it('returns the active tab in the current window when present', async () => {
+    const query = vi.fn(async (q: Record<string, unknown>) =>
+      q.currentWindow ? [{ id: 10, url: 'https://hanzo.ai' }] : [],
+    );
+    const tab = await findActiveTab({ tabs: { query } });
+    expect(tab).toEqual({ id: 10, url: 'https://hanzo.ai' });
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(query).toHaveBeenCalledWith({ active: true, currentWindow: true });
+  });
+
+  it('falls back to lastFocusedWindow, any active tab, then any open tab', async () => {
+    const query = vi.fn(async (q: Record<string, unknown>) => {
+      if (q.currentWindow) return [];
+      if (q.lastFocusedWindow) return [];
+      if (q.active) return [];
+      return [{ id: 42, url: 'https://example.com' }];
+    });
+    const tab = await findActiveTab({ tabs: { query } });
+    expect(tab).toEqual({ id: 42, url: 'https://example.com' });
+    expect(query).toHaveBeenCalledTimes(4);
+  });
+
+  it('returns null when zero accessible tabs exist', async () => {
+    const query = vi.fn(async () => []);
+    const tab = await findActiveTab({ tabs: { query } });
+    expect(tab).toBeNull();
+    expect(query).toHaveBeenCalledTimes(4);
+  });
+
+  it('continues past query errors to broader queries', async () => {
+    const query = vi.fn(async (q: Record<string, unknown>) => {
+      if (q.currentWindow) throw new Error('No current window');
+      if (q.lastFocusedWindow) return [{ id: 7, url: 'https://a.test' }];
+      return [];
+    });
+    const tab = await findActiveTab({ tabs: { query } });
+    expect(tab).toEqual({ id: 7, url: 'https://a.test' });
+  });
+});
+
+describe('createTabOrWindow', () => {
+  it('uses tabs.create when a browser window is open', async () => {
+    const createTab = vi.fn(async ({ url }: { url: string }) => ({ id: 11, url }));
+    const createWin = vi.fn();
+    const tab = await createTabOrWindow(
+      { tabs: { create: createTab }, windows: { create: createWin } },
+      'https://hanzo.ai',
+    );
+    expect(tab).toEqual({ id: 11, url: 'https://hanzo.ai' });
+    expect(createTab).toHaveBeenCalledWith({ url: 'https://hanzo.ai' });
+    expect(createWin).not.toHaveBeenCalled();
+  });
+
+  it('falls back to windows.create when tabs.create fails with no open window', async () => {
+    const createTab = vi.fn(async () => {
+      throw new Error('No current window');
+    });
+    const createWin = vi.fn(async ({ url }: { url: string }) => ({
+      id: 99,
+      tabs: [{ id: 101, url }],
+    }));
+    const tab = await createTabOrWindow(
+      { tabs: { create: createTab }, windows: { create: createWin } },
+      'https://hanzo.ai',
+    );
+    expect(tab).toEqual({ id: 101, url: 'https://hanzo.ai' });
+    expect(createWin).toHaveBeenCalledWith({ url: 'https://hanzo.ai' });
+  });
+
+  it('queries tabs in the newly created window when windows.create omits tabs[]', async () => {
+    const createTab = vi.fn(async () => {
+      throw new Error('No current window');
+    });
+    const createWin = vi.fn(async () => ({ id: 55 }));
+    const query = vi.fn(async () => [{ id: 202, url: 'about:blank' }]);
+    const tab = await createTabOrWindow(
+      { tabs: { create: createTab, query }, windows: { create: createWin } },
+    );
+    expect(tab).toEqual({ id: 202, url: 'about:blank' });
+    expect(query).toHaveBeenCalledWith({ windowId: 55 });
+  });
+
+  it('rethrows the original tabs.create error when windows.create is unavailable', async () => {
+    const createTab = vi.fn(async () => {
+      throw new Error('No current window');
+    });
+    await expect(createTabOrWindow({ tabs: { create: createTab } })).rejects.toThrow(
+      'No current window',
+    );
   });
 });

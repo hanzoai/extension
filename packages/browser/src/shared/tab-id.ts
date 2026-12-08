@@ -52,6 +52,82 @@ export function tabTarget(
   return out;
 }
 
+export interface TabLike {
+  id?: number;
+  windowId?: number;
+  url?: string;
+  title?: string;
+  active?: boolean;
+  status?: string;
+  favIconUrl?: string;
+}
+
+/**
+ * Find an accessible active tab even when the focused window is not a normal
+ * browser window (e.g. detached DevTools, extension popup, or another macOS
+ * Space). Returns `null` only when zero accessible tabs exist (for example on
+ * macOS when all browser windows were closed while the app stays in the Dock,
+ * or when all open windows are Private Browsing windows without permission).
+ */
+export async function findActiveTab<T extends TabLike = TabLike>(api: {
+  tabs: { query: (q: Record<string, unknown>) => Promise<T[]> | T[] };
+}): Promise<T | null> {
+  const queries: Array<Record<string, unknown>> = [
+    { active: true, currentWindow: true },
+    { active: true, lastFocusedWindow: true },
+    { active: true },
+    {},
+  ];
+  for (const q of queries) {
+    try {
+      const tabs = await api.tabs.query(q);
+      const found = tabs?.find((t) => typeof t?.id === 'number' && Number.isFinite(t.id));
+      if (found) return found;
+    } catch {
+      // Try the next broader query.
+    }
+  }
+  return null;
+}
+
+/**
+ * Open a tab at `url`, falling back to `windows.create({ url })` when the
+ * browser has zero open windows (common on macOS after closing the last window
+ * while the browser process remains connected to ZAP).
+ */
+export async function createTabOrWindow<T extends TabLike = TabLike>(
+  api: {
+    tabs: {
+      create: (opts: { url: string }) => Promise<T> | T;
+      query?: (q: Record<string, unknown>) => Promise<T[]> | T[];
+    };
+    windows?: {
+      create: (opts: { url: string }) => Promise<{ id?: number; tabs?: T[] } | undefined>;
+    };
+  },
+  url = 'about:blank',
+): Promise<T> {
+  let tabErr: unknown;
+  try {
+    const tab = await api.tabs.create({ url });
+    if (tab && typeof tab.id === 'number' && Number.isFinite(tab.id)) return tab;
+  } catch (err) {
+    tabErr = err;
+  }
+  if (api.windows?.create) {
+    const win = await api.windows.create({ url });
+    const first = win?.tabs?.find((t) => typeof t?.id === 'number' && Number.isFinite(t.id));
+    if (first) return first;
+    if (win?.id !== undefined && api.tabs.query) {
+      const tabs = await api.tabs.query({ windowId: win.id });
+      const found = tabs?.find((t) => typeof t?.id === 'number' && Number.isFinite(t.id));
+      if (found) return found;
+    }
+  }
+  if (tabErr instanceof Error) throw tabErr;
+  throw new Error('Failed to create tab');
+}
+
 /**
  * Unwrap a CDP / extension `Runtime.evaluate` response to the bare value.
  * Handles every shape the Chrome and Firefox extensions can hand back:
