@@ -1312,15 +1312,15 @@ select option {
 
 /* Usage bar system */
 .usage-meters {
-  display: flex;
-  flex-direction: column;
+  display: grid;
   gap: 8px;
 }
 
 .usage-meter-header {
-  display: flex;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
+  gap: 8px;
   font-size: 11px;
   color: var(--text-secondary);
   margin-bottom: 3px;
