@@ -51,11 +51,10 @@ const BUDGETS = {
   // (`deepQuerySelector`), ShadowRoot/SVG hit-testing (`sameHitTarget`), and
   // password-masked MAIN-world input sync tokens.
   'page.js': 31,
-  // 1079.6 — RAISED from 765 with newtab.js below, for the same reason: both
-  // draw the one composer of @hanzo/ui 8.29.40.
-  'sidebar.js': 1082,
-  // 65.5 — RAISED from 65 for the Linked to Hanzo section.
-  'popup.js': 66,
+  // 1084.5 — RAISED from 1082 for AI Plans & Usage panel (ChatGPT Web + Codex + Claude).
+  'sidebar.js': 1086,
+  // 67.5 — RAISED from 66 for Connected Accounts + Codex/ChatGPT Web extra windows & metadata.
+  'popup.js': 69,
   // 713.6 — @hanzo/machines' shared view (gui runtime included), loaded only when
   // the popup's Linked section opens.
   'machines.js': 715,

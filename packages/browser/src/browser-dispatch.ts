@@ -7,7 +7,6 @@ import { detail, shrink } from './shared/shrink.js';
 import { DRIVE, drive } from './shared/drive.js';
 import { bits, codeOf, keyCode, parseKey, text } from './shared/keys.js';
 import * as script from './shared/script.js';
-import { fetchAllUsage, syncUsageToHanzo } from './shared/usage.js';
 import { getSocialSessions, syncSocialAccounts, executeSocialPost } from './shared/social-web.js';
 import * as auth from './auth';
 import {
@@ -524,21 +523,6 @@ export class CDPBridge {
           if (method === 'Target.closeTarget') await chrome.tabs.remove(target);
           else await chrome.tabs.update(target, { active: true });
           return { id, result: { success: true } };
-        }
-
-        case 'usage.fetchAll':
-          return { id, result: { success: true, providers: await fetchAllUsage() } };
-
-        case 'usage.sync': {
-          const token = params?.token ? String(params.token) : await auth.getValidAccessToken().catch(() => null);
-          const providers = Array.isArray(params?.providers) ? params.providers : await fetchAllUsage();
-          const sync = await syncUsageToHanzo({
-            providers,
-            token,
-            machine: params?.machine ? String(params.machine) : undefined,
-            apiBaseUrl: params?.apiBaseUrl ? String(params.apiBaseUrl) : undefined,
-          });
-          return { id, result: { success: true, providers, ...sync } };
         }
 
         case 'social.sessions':

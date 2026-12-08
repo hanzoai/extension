@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   fetchCodex,
+  fetchChatGptPair,
+  fetchAllUsage,
   fetchClaude,
   buildUsageSamples,
   syncUsageToHanzo,
@@ -368,5 +370,80 @@ describe('shared/usage — ChatGPT/Codex & Claude web usage + /v1/usage sync', (
       stored: false,
       samples: 1,
     });
+  });
+
+  it('fetchChatGptPair() returns both Codex extra rate windows and ChatGPT Web model/subscription metadata', async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === 'https://chatgpt.com/api/auth/session') {
+        return jsonResponse({
+          accessToken: 'cgpt-plus-tok',
+          planType: 'plus',
+          user: { id: 'u1', name: 'Antje', email: 'antje@hanzo.ai' },
+        });
+      }
+      if (url === 'https://chatgpt.com/backend-api/wham/usage') {
+        return jsonResponse({
+          plan_type: 'plus',
+          rate_limit: {
+            limit_reached: false,
+            primary_window: { used_percent: 0, limit_window_seconds: 18_000, reset_at: 1_800_000_000 },
+            secondary_window: { used_percent: 48, limit_window_seconds: 604_800, reset_at: 1_800_500_000 },
+          },
+          code_review_rate_limit: {
+            primary_window: { used_percent: 15, limit_window_seconds: 604_800, reset_at: 1_800_600_000 },
+          },
+          additional_rate_limits: [
+            {
+              limit_name: 'Codex Spark',
+              metered_feature: 'codex_spark',
+              rate_limit: { primary_window: { used_percent: 20, limit_window_seconds: 18_000 } },
+            },
+          ],
+          model_usage: {
+            'gpt-6-astra': { available: true, available_at: null, credits_would_enable: false },
+          },
+          credits: {
+            has_credits: false,
+            unlimited: false,
+            balance: '0',
+            approx_local_messages: [12, 50],
+            approx_cloud_messages: [0, 0],
+          },
+          rate_limit_reset_credits: { available_count: 1 },
+        });
+      }
+      if (url === 'https://chatgpt.com/backend-api/accounts/check/v4-2023-04-27') {
+        return jsonResponse({
+          accounts: {
+            'acc-1': {
+              entitlement: {
+                has_active_subscription: true,
+                subscription_plan: 'chatgptplusplan',
+                billing_period: 'monthly',
+                renews_at: '2027-01-01T00:00:00Z',
+              },
+            },
+          },
+        });
+      }
+      return new Response('', { status: 404 });
+    }) as typeof fetch;
+
+    const [codex, web] = await fetchChatGptPair();
+    expect(codex.providerId).toBe('codex');
+    expect(codex.snapshot?.secondary?.usedPercent).toBe(48);
+    expect(codex.snapshot?.extraRateWindows?.map((w) => w.id)).toEqual(['code_review', 'codex_spark']);
+
+    expect(web.providerId).toBe('chatgpt');
+    expect(web.displayName).toBe('ChatGPT Web');
+    expect(web.snapshot?.identity?.plan).toBe('plus');
+    expect(web.snapshot?.subscriptionRenewsAt).toBe('2027-01-01T00:00:00Z');
+    expect(web.meta?.modelUsage?.['gpt-6-astra']?.available).toBe(true);
+    expect(web.meta?.subscription?.plan).toBe('chatgptplusplan');
+    expect(web.meta?.credits?.approxLocalMessages).toEqual([12, 50]);
+
+    const all = await fetchAllUsage();
+    expect(all.map((p) => p.providerId)).toEqual(['claude', 'codex', 'chatgpt']);
   });
 });

@@ -53,7 +53,7 @@ export interface ProviderAccount {
 }
 
 /** The usage panel's provider id → the signed-in product it reads. */
-const PRODUCT_OF: Record<string, string> = { claude: 'claude', codex: 'chatgpt' };
+const PRODUCT_OF: Record<string, string> = { claude: 'claude', codex: 'chatgpt', chatgpt: 'chatgpt' };
 
 const AUTH = /sign in|\b(401|403)\b/i;
 const PLAN = /^[\w .+-]{1,40}$/;
@@ -95,6 +95,17 @@ export function toSnapshot(u: ProviderUsage, fetchedAt: string): ProviderSnapsho
       ...(typeof w.resetsAt === 'string' ? { resetsAt: w.resetsAt } : {}),
     });
   }
+  for (const extra of s?.extraRateWindows ?? []) {
+    const w = extra?.window;
+    if (!w || typeof w.usedPercent !== 'number' || !Number.isFinite(w.usedPercent)) continue;
+    windows.push({
+      kind: kindOf(w.windowMinutes),
+      label: extra.title || labelOf(w.windowMinutes, extra.id || 'Other'),
+      usedPercent: clamp(w.usedPercent),
+      ...(w.windowMinutes ? { windowMinutes: w.windowMinutes } : {}),
+      ...(typeof w.resetsAt === 'string' ? { resetsAt: w.resetsAt } : {}),
+    });
+  }
   const plan = s?.identity?.plan;
   const out: ProviderSnapshot = {
     provider: u.providerId,
@@ -128,7 +139,9 @@ export async function providerAccounts(has: HasCookie, storage: Storage): Promis
   const reading = new Map<string, ProviderSnapshot>();
   for (const s of snapshots) {
     const product = PRODUCT_OF[s.provider];
-    if (product) reading.set(product, s);
+    if (!product) continue;
+    const prev = reading.get(product);
+    if (!prev || (!s.error && (prev.error || !prev.plan))) reading.set(product, s);
   }
   const accounts: ProviderAccount[] = signedIn.map(({ provider }) => {
     const plan = reading.get(provider)?.plan;

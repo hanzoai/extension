@@ -89,6 +89,42 @@ describe('usage.report', () => {
     snapshots.forEach(devAccepts);
     expect(storage.m[USAGE_CACHE_KEY]).toHaveLength(2);
   });
+
+  it('includes Codex extraRateWindows and ChatGPT Web snapshot without leaking PII', async () => {
+    const storage = memory();
+    const codex: ProviderUsage = {
+      providerId: 'codex',
+      displayName: 'Codex',
+      snapshot: {
+        providerId: 'codex',
+        primary: { usedPercent: 0, windowMinutes: 300 },
+        secondary: { usedPercent: 48, windowMinutes: 10080 },
+        extraRateWindows: [{ id: 'code_review', title: 'Code review', window: { usedPercent: 15, windowMinutes: 10080 }, usageKnown: true }],
+        identity: { providerId: 'codex', plan: 'plus', accountEmail: 'private@hanzo.ai' },
+        dataConfidence: 'percentOnly',
+        updatedAt: AT.toISOString(),
+      },
+    };
+    const chatgpt: ProviderUsage = {
+      providerId: 'chatgpt',
+      displayName: 'ChatGPT Web',
+      snapshot: {
+        providerId: 'chatgpt',
+        primary: { usedPercent: 0, windowMinutes: 300 },
+        secondary: { usedPercent: 48, windowMinutes: 10080 },
+        identity: { providerId: 'chatgpt', plan: 'plus', accountEmail: 'private@hanzo.ai' },
+        dataConfidence: 'percentOnly',
+        updatedAt: AT.toISOString(),
+      },
+    };
+    await rememberUsage(storage, [codex, chatgpt], AT);
+    const { snapshots } = await usageReport(storage);
+    expect(snapshots.map((s) => s.provider)).toEqual(['codex', 'chatgpt']);
+    expect(snapshots[0].windows).toHaveLength(3);
+    expect(snapshots[0].windows[2].label).toBe('Code review');
+    snapshots.forEach(devAccepts);
+    expect(JSON.stringify(snapshots)).not.toContain('private@hanzo.ai');
+  });
 });
 
 describe('provider.accounts', () => {

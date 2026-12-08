@@ -10,6 +10,7 @@ import { parseModels, type ModelCatalogEntry } from '@hanzo/ui/models';
 import { debugLog, debounce, loadDebugFlagFromStorage, pickModelForTokenBudget, estimateMessageTokens, zenModels } from './runtime-guard';
 import { API_BASE_URL as HANZO_API_BASE } from './shared/config.js';
 import { follow, reset, send, stop } from './shared/chat.js';
+import { renderUsageRows, type ProviderUsageLike } from './shared/usage-format.js';
 import type { AgentState } from './shared/agent.js';
 import { Chat } from './Chat.js';
 
@@ -214,6 +215,7 @@ class HanzoSidebar {
       if (q) void this.searchModels(q);
     });
     refreshModelsBtn?.addEventListener('click', () => void this.refreshModelHub());
+    document.getElementById('refresh-ai-usage')?.addEventListener('click', () => void this.refreshProviderUsage());
     modelSearchInput?.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
         e.preventDefault();
@@ -444,6 +446,7 @@ class HanzoSidebar {
     if (name === 'tools') {
       this.ensureToolsInitialized();
       void this.refreshUsageMetrics();
+      void this.refreshProviderUsage();
     }
 
     // Update tab buttons
@@ -465,6 +468,7 @@ class HanzoSidebar {
     void this.refreshTabFilesystem();
     void this.checkHanzoServices();
     void this.refreshUsageMetrics();
+    void this.refreshProviderUsage();
     void this.refreshBalance();
     void this.refreshModelHub();
   }
@@ -860,6 +864,22 @@ class HanzoSidebar {
       setBar('bar-cost', Math.min(estCost / 5 * 100, 100));
     } catch (error) {
       debugLog('Failed to fetch usage metrics:', error);
+    }
+  }
+
+  async refreshProviderUsage() {
+    const el = document.getElementById('ai-usage-list');
+    if (!el) return;
+    try {
+      const response = await chrome.runtime.sendMessage({ action: 'usage.fetch' });
+      if (!response?.success || !Array.isArray(response.providers)) {
+        el.innerHTML = '<div class="empty-state">AI usage unavailable</div>';
+        return;
+      }
+      el.innerHTML = renderUsageRows(response.providers as ProviderUsageLike[], (s) => this.escapeHtml(s));
+    } catch (error) {
+      debugLog('Failed to fetch AI provider usage:', error);
+      el.innerHTML = '<div class="empty-state">AI usage unavailable</div>';
     }
   }
 

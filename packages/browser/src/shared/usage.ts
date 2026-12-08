@@ -7,8 +7,23 @@
 // providers via non-pure providerRegistry init).
 
 import type { UsageSnapshot, RateWindow, NamedRateWindow } from '@hanzo/usage';
-import { getChatGptSession } from './chatgpt-web.js';
+import {
+  getChatGptSession,
+  getChatGptSubscription,
+  parseChatGptWhamUsage,
+  type ChatGptCreditsInfo,
+  type ChatGptSubscriptionInfo,
+  type ChatGptUsageInfo,
+} from './chatgpt-web.js';
 import { API_BASE_URL } from './config.js';
+
+export interface ProviderUsageMeta {
+  authenticated?: boolean;
+  limitReached?: boolean;
+  modelUsage?: ChatGptUsageInfo['modelUsage'];
+  credits?: ChatGptCreditsInfo;
+  subscription?: ChatGptSubscriptionInfo;
+}
 
 /** Serialisable per-provider result sent to the popup and ZAP callers. */
 export interface ProviderUsage {
@@ -17,6 +32,7 @@ export interface ProviderUsage {
   color?: string;
   dashboardUrl?: string;
   snapshot?: UsageSnapshot;
+  meta?: ProviderUsageMeta;
   /** User-facing failure reason (e.g. "Open chatgpt.com to sign in"). */
   error?: string;
 }
@@ -33,6 +49,13 @@ const CODEX_BASE: ProviderUsage = {
   displayName: 'Codex',
   color: '#10a37f',
   dashboardUrl: 'https://chatgpt.com/codex/settings/usage',
+};
+
+const CHATGPT_WEB_BASE: ProviderUsage = {
+  providerId: 'chatgpt',
+  displayName: 'ChatGPT Web',
+  color: '#10a37f',
+  dashboardUrl: 'https://chatgpt.com/#settings/Account',
 };
 
 const fetchJson = async (
@@ -145,60 +168,137 @@ export const fetchClaude = async (): Promise<ProviderUsage> => {
 
 // ── Codex / ChatGPT (chatgpt.com web session) ────────────────────────────────
 
-interface CodexWindow {
-  used_percent?: number;
-  reset_at?: number;
-  limit_window_seconds?: number;
-}
-interface CodexUsageResponse {
-  plan_type?: string;
-  rate_limit?: { primary_window?: CodexWindow; secondary_window?: CodexWindow };
-}
-
-const toCodexWindow = (w: CodexWindow | undefined): RateWindow | undefined => {
-  if (!w || typeof w.used_percent !== 'number') return undefined;
-  return {
-    usedPercent: w.used_percent,
-    windowMinutes: w.limit_window_seconds ? Math.round(w.limit_window_seconds / 60) : undefined,
-    resetsAt: w.reset_at ? new Date(w.reset_at * 1000).toISOString() : undefined,
-  };
+const buildCodexExtras = (parsed: ChatGptUsageInfo): NamedRateWindow[] | undefined => {
+  const extras: NamedRateWindow[] = [];
+  if (parsed.codeReviewWindow) {
+    extras.push({ id: 'code_review', title: 'Code review', window: parsed.codeReviewWindow, usageKnown: true });
+  }
+  for (const item of parsed.additionalLimits ?? []) {
+    if (item.primaryWindow) {
+      extras.push({ id: item.id, title: item.title, window: item.primaryWindow, usageKnown: true });
+    }
+    if (item.secondaryWindow) {
+      extras.push({
+        id: `${item.id}_secondary`,
+        title: `${item.title} weekly`,
+        window: item.secondaryWindow,
+        usageKnown: true,
+      });
+    }
+  }
+  return extras.length ? extras : undefined;
 };
 
-export const fetchCodex = async (): Promise<ProviderUsage> => {
+/** Fetch BOTH Codex CLI/Cloud rate limits and ChatGPT Web plan/quota in one session pass. */
+export const fetchChatGptPair = async (): Promise<[ProviderUsage, ProviderUsage]> => {
   try {
     const session = await getChatGptSession().catch(() => null);
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (session?.accessToken) headers.Authorization = `Bearer ${session.accessToken}`;
-    const res = await fetchJson('https://chatgpt.com/backend-api/wham/usage', headers);
+    const [res, subscription] = await Promise.all([
+      fetchJson('https://chatgpt.com/backend-api/wham/usage', headers),
+      session?.authenticated ? getChatGptSubscription(headers) : Promise.resolve(undefined),
+    ]);
+    const now = new Date().toISOString();
     if (res.status !== 200) {
-      return {
-        ...CODEX_BASE,
-        error: isAuthStatus(res.status) ? 'Open chatgpt.com to sign in' : `HTTP ${res.status}`,
-      };
+      const errMsg = isAuthStatus(res.status) ? 'Open chatgpt.com to sign in' : `HTTP ${res.status}`;
+      const codexErr: ProviderUsage = { ...CODEX_BASE, error: errMsg };
+      if (session?.authenticated) {
+        const webOnly: ProviderUsage = {
+          ...CHATGPT_WEB_BASE,
+          snapshot: {
+            providerId: 'chatgpt',
+            identity: {
+              providerId: 'chatgpt',
+              plan: session.planType || subscription?.plan || undefined,
+              accountEmail: session.user?.email || undefined,
+              accountOrganization: subscription?.billingPeriod || undefined,
+              loginMethod: 'web',
+            },
+            subscriptionExpiresAt: subscription?.expiresAt,
+            subscriptionRenewsAt: subscription?.renewsAt,
+            dataConfidence: 'unknown',
+            updatedAt: now,
+          },
+          meta: { authenticated: true, subscription },
+        };
+        return [codexErr, webOnly];
+      }
+      return [codexErr, { ...CHATGPT_WEB_BASE, error: errMsg }];
     }
-    const body = JSON.parse(res.text) as CodexUsageResponse;
-    const snapshot: UsageSnapshot = {
-      providerId: 'codex',
-      primary: toCodexWindow(body.rate_limit?.primary_window),
-      secondary: toCodexWindow(body.rate_limit?.secondary_window),
-      identity: {
+
+    const body = JSON.parse(res.text) as Record<string, any>;
+    const parsed = parseChatGptWhamUsage(body, subscription);
+    const plan = body.plan_type || session?.planType || subscription?.plan || undefined;
+    const email = session?.user?.email || undefined;
+    const extraRateWindows = buildCodexExtras(parsed);
+
+    const codex: ProviderUsage = {
+      ...CODEX_BASE,
+      snapshot: {
         providerId: 'codex',
-        plan: body.plan_type || session?.planType || undefined,
-        accountEmail: session?.user?.email || undefined,
-        loginMethod: 'web',
+        primary: parsed.primaryWindow,
+        secondary: parsed.secondaryWindow,
+        ...(extraRateWindows ? { extraRateWindows } : {}),
+        identity: {
+          providerId: 'codex',
+          plan,
+          accountEmail: email,
+          loginMethod: 'web',
+        },
+        dataConfidence: 'percentOnly',
+        updatedAt: now,
       },
-      dataConfidence: 'percentOnly',
-      updatedAt: new Date().toISOString(),
+      meta: {
+        authenticated: session?.authenticated ?? true,
+        limitReached: parsed.limitReached,
+        credits: parsed.credits,
+      },
     };
-    return { ...CODEX_BASE, snapshot };
+
+    const chatgpt: ProviderUsage = {
+      ...CHATGPT_WEB_BASE,
+      snapshot: {
+        providerId: 'chatgpt',
+        primary: parsed.primaryWindow,
+        secondary: parsed.secondaryWindow,
+        identity: {
+          providerId: 'chatgpt',
+          plan,
+          accountEmail: email,
+          accountOrganization: subscription?.billingPeriod || undefined,
+          loginMethod: 'web',
+        },
+        ...(subscription?.expiresAt ? { subscriptionExpiresAt: subscription.expiresAt } : {}),
+        ...(subscription?.renewsAt ? { subscriptionRenewsAt: subscription.renewsAt } : {}),
+        dataConfidence: parsed.primaryWindow || parsed.secondaryWindow ? 'percentOnly' : 'unknown',
+        updatedAt: now,
+      },
+      meta: {
+        authenticated: session?.authenticated ?? true,
+        limitReached: parsed.limitReached,
+        modelUsage: parsed.modelUsage,
+        credits: parsed.credits,
+        subscription,
+      },
+    };
+
+    return [codex, chatgpt];
   } catch (e) {
-    return { ...CODEX_BASE, error: e instanceof Error ? e.message : String(e) };
+    const msg = e instanceof Error ? e.message : String(e);
+    return [{ ...CODEX_BASE, error: msg }, { ...CHATGPT_WEB_BASE, error: msg }];
   }
 };
 
-/** Fetch Claude + Codex usage in parallel from the current browser session. */
-export const fetchAllUsage = async (): Promise<ProviderUsage[]> =>
-  Promise.all([fetchClaude(), fetchCodex()]);
+export const fetchCodex = async (): Promise<ProviderUsage> => (await fetchChatGptPair())[0];
+
+export const fetchChatGptWeb = async (): Promise<ProviderUsage> => (await fetchChatGptPair())[1];
+
+/** Fetch Claude + Codex + ChatGPT Web usage in parallel from the current browser session. */
+export const fetchAllUsage = async (): Promise<ProviderUsage[]> => {
+  const [claude, [codex, chatgpt]] = await Promise.all([fetchClaude(), fetchChatGptPair()]);
+  return [claude, codex, chatgpt];
+};
 
 // ── Opt-in Hanzo Cloud usage ingest (POST https://api.hanzo.ai/v1/usage) ─────
 
@@ -368,4 +468,32 @@ export async function syncUsageToHanzo(opts: UsageSyncOptions = {}): Promise<Usa
   } finally {
     clearTimeout(timeout);
   }
+}
+
+/** Shared throttled usage refresher for Chrome/Firefox background workers. */
+export function createUsageRefresher(deps: {
+  storage: { get(keys: string[]): Promise<Record<string, any>>; set(items: Record<string, any>): Promise<void> };
+  remember: (storage: any, usage: ProviderUsage[]) => Promise<void>;
+  getToken: () => Promise<string | null | undefined>;
+  intervalMs?: number;
+}) {
+  let lastAt = 0;
+  let inFlight: Promise<ProviderUsage[]> | null = null;
+  const interval = deps.intervalMs ?? 5 * 60_000;
+  return async (force = false): Promise<ProviderUsage[] | null> => {
+    if (!force && lastAt > 0 && Date.now() - lastAt < interval) return null;
+    if (inFlight) return inFlight;
+    inFlight = (async () => {
+      try {
+        const providers = await fetchAllUsage();
+        lastAt = Date.now();
+        await deps.remember(deps.storage, providers).catch(() => {});
+        await syncUsageToHanzo({ providers, getToken: deps.getToken }).catch(() => {});
+        return providers;
+      } finally {
+        inFlight = null;
+      }
+    })();
+    return inFlight;
+  };
 }

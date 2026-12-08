@@ -20,6 +20,7 @@ import { renderMarkdown } from './shared/markdown.js';
 import { estimateMessageTokens, pickModelForTokenBudget, zenModels } from './runtime-guard.js';
 import type { AgentState } from './shared/agent.js';
 import { follow as followThread, reset as resetThread, send as sendTurn, stop as stopTurn } from './shared/chat.js';
+import { providerMetaLine, renderUsageRows, type ProviderUsageLike } from './shared/usage-format.js';
 
 declare const browser: typeof chrome & {
   sidebarAction?: {
@@ -1205,73 +1206,23 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!r?.success) linkedStatus.textContent = r?.error ?? 'Unlink failed.';
   });
 
-  // --- AI Usage (Claude + Codex) — data fetched by the background context
+  // --- AI Usage (Claude + Codex + ChatGPT Web) — data fetched by the background context
   // where host permissions attach the live claude.ai / chatgpt.com cookies. ---
   const usageList = document.getElementById('usage-list');
   const usageRefresh = document.getElementById('usage-refresh');
-
-  interface UsageWindow { usedPercent: number; resetsAt?: string }
-  interface UsageSnapshotLite {
-    primary?: UsageWindow;
-    secondary?: UsageWindow;
-    identity?: { plan?: string };
-  }
-  interface ProviderUsageLite {
-    providerId: string;
-    displayName: string;
-    color?: string;
-    snapshot?: UsageSnapshotLite;
-    error?: string;
-  }
+  const chatgptModelsVal = document.getElementById('chatgpt-models-val');
 
   const esc = (s: string) =>
     s.replace(/[&<>"]/g, (c) => (({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }) as Record<string, string>)[c]);
 
-  function resetLabel(iso?: string): string {
-    if (!iso) return '';
-    const ms = new Date(iso).getTime() - Date.now();
-    if (!Number.isFinite(ms)) return '';
-    if (ms <= 0) return 'resets now';
-    const m = Math.round(ms / 60000);
-    if (m < 60) return `resets in ${m}m`;
-    const h = Math.round(m / 60);
-    if (h < 24) return `resets in ${h}h`;
-    return `resets in ${Math.round(h / 24)}d`;
-  }
-
-  function lane(label: string, w: UsageWindow | undefined, color?: string): string {
-    if (!w || typeof w.usedPercent !== 'number') return '';
-    const pct = Math.max(0, Math.min(100, Math.round(w.usedPercent)));
-    return `
-      <div class="usage-lane" style="display:flex;align-items:center;gap:8px;font-size:11px;margin-top:4px;">
-        <span style="width:52px;color:var(--text-muted,#888);">${label}</span>
-        <span style="flex:1;height:6px;border-radius:3px;background:var(--surface-2,#222);overflow:hidden;">
-          <span style="display:block;height:100%;width:${pct}%;background:${color || 'var(--accent,#d97757)'};"></span>
-        </span>
-        <span style="width:34px;text-align:right;">${pct}%</span>
-      </div>`;
-  }
-
-  function renderUsage(providers: ProviderUsageLite[]) {
+  function renderUsage(providers: ProviderUsageLike[]) {
     if (!usageList) return;
-    usageList.innerHTML = providers
-      .map((p) => {
-        const body = p.error
-          ? `<div style="font-size:11px;color:var(--text-muted,#888);margin-top:4px;">${esc(p.error)}</div>`
-          : `${lane('Session', p.snapshot?.primary, p.color)}${lane('Weekly', p.snapshot?.secondary, p.color)}
-             <div style="font-size:10px;color:var(--text-muted,#888);margin-top:3px;">${esc(resetLabel(p.snapshot?.primary?.resetsAt))}</div>`;
-        const plan = p.snapshot?.identity?.plan;
-        return `
-          <div class="usage-row" style="padding:8px;border:1px solid var(--border,#2a2a2a);border-radius:8px;">
-            <div style="display:flex;align-items:center;gap:6px;">
-              <span style="width:8px;height:8px;border-radius:50%;background:${p.color || '#888'};"></span>
-              <strong style="font-size:12px;">${esc(p.displayName)}</strong>
-              ${plan ? `<span style="font-size:10px;color:var(--text-muted,#888);">${esc(plan)}</span>` : ''}
-            </div>
-            ${body}
-          </div>`;
-      })
-      .join('');
+    usageList.innerHTML = renderUsageRows(providers, esc);
+    if (chatgptModelsVal) {
+      const web = providers.find((p) => p.providerId === 'chatgpt');
+      const line = web ? (web.error || providerMetaLine(web) || web.snapshot?.identity?.plan?.toUpperCase() || 'Active') : '—';
+      chatgptModelsVal.textContent = line;
+    }
   }
 
   function loadUsage(sync = false) {
@@ -1282,7 +1233,7 @@ document.addEventListener('DOMContentLoaded', () => {
         usageList.innerHTML = '<div style="font-size:11px;color:var(--text-muted,#888);">Usage unavailable</div>';
         return;
       }
-      renderUsage(resp.providers as ProviderUsageLite[]);
+      renderUsage(resp.providers as ProviderUsageLike[]);
       if (sync) {
         chrome.runtime.sendMessage({ action: 'usage.sync', providers: resp.providers }, (s) => {
           if (chrome.runtime.lastError || !s?.synced) return;

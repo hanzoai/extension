@@ -31,7 +31,7 @@ import { LASTPASS_METHODS, handleLastPass } from './shared/lastpass.js';
 import { defaultWebMCPTracker, injectWebMCPOnCommitted } from './shared/webmcp.js';
 import { unwrapEvaluateResult } from './shared/tab-id.js';
 import * as auth from './auth';
-import { fetchAllUsage, syncUsageToHanzo } from './shared/usage.js';
+import { createUsageRefresher, fetchAllUsage, syncUsageToHanzo } from './shared/usage.js';
 import { SOURCE_CAPS, rememberUsage, withSourceMethods } from './shared/source-zap.js';
 import { getChatGptSession, getChatGptUsage } from './shared/chatgpt-web.js';
 import { discoverLocalNodes } from './shared/local-discovery.js';
@@ -1695,12 +1695,11 @@ async function handleMessage(request: any, sender: chrome.runtime.MessageSender,
       break;
     }
 
-    // --- AI provider usage (Claude + Codex, via @hanzo/usage) ---
+    // --- AI provider usage (Claude + Codex + ChatGPT Web, via @hanzo/usage) ---
     case 'usage.fetch': {
       (async () => {
         try {
-          const providers = await fetchAllUsage();
-          await rememberUsage(chrome.storage.local, providers).catch(() => {});
+          const providers = (await refreshUsage(true)) ?? (await fetchAllUsage());
           sendResponse({ success: true, providers });
         } catch (e: any) {
           sendResponse({ success: false, error: e.message });
@@ -1788,8 +1787,6 @@ const BROWSER_CAPS = [
   'browser.1password',
   'browser.vault',
   ...SOURCE_CAPS,
-  'usage.fetchAll',
-  'usage.sync',
 ];
 // provider.accounts and usage.report (HIP-1350): state and metadata only.
 const browserDispatch = withSourceMethods(
@@ -1830,6 +1827,12 @@ chrome.runtime.onConnect.addListener((port) => {
   });
 });
 
+const refreshUsage = createUsageRefresher({
+  storage: chrome.storage.local,
+  remember: rememberUsage,
+  getToken: () => auth.getValidAccessToken().catch(() => null),
+});
+
 // Keep-alive — Layer 2: Alarms. While the socket is up its 20 s heartbeat keeps
 // the worker alive; the alarm restarts the reconciler's clock after the worker
 // was stopped anyway (no pairing yet, no router yet, browser suspend).
@@ -1839,7 +1842,9 @@ try {
   chrome.alarms.onAlarm.addListener((alarm) => {
     if (alarm.name !== KEEP_ALIVE_ALARM) return;
     zap.tick();
+    void refreshUsage();
   });
+  setTimeout(() => { void refreshUsage(); }, 2000);
 } catch (e) {
   console.warn('[Hanzo] alarms unavailable:', e);
 }

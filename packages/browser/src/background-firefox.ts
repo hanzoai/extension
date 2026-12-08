@@ -21,7 +21,7 @@ import type { ControlSession } from './shared/types.js';
 import { startZap } from './shared/zap.js';
 import { startAgent } from './shared/agent.js';
 import { cookieChecker, startSource } from './shared/source.js';
-import { fetchAllUsage, syncUsageToHanzo } from './shared/usage.js';
+import { createUsageRefresher, fetchAllUsage, syncUsageToHanzo } from './shared/usage.js';
 import { SOURCE_CAPS, rememberUsage, withSourceMethods } from './shared/source-zap.js';
 import {
   login as sharedLogin,
@@ -2597,11 +2597,10 @@ browser.runtime.onMessage.addListener((request: any, sender: any, sendResponse: 
         sendResponse({ success: false, error: 'Tab filesystem requires CDP bridge.' });
         break;
 
-      // AI provider usage (Claude + Codex, via @hanzo/usage)
+      // AI provider usage (Claude + Codex + ChatGPT Web, via @hanzo/usage)
       case 'usage.fetch': {
         try {
-          const providers = await fetchAllUsage();
-          await rememberUsage(browser.storage.local, providers).catch(() => {});
+          const providers = (await refreshUsage(true)) ?? (await fetchAllUsage());
           sendResponse({ success: true, providers });
         } catch (e: any) {
           sendResponse({ success: false, error: e.message });
@@ -2694,6 +2693,12 @@ browser.runtime.onConnect.addListener((port) => {
   });
 });
 
+const refreshUsage = createUsageRefresher({
+  storage: browser.storage.local,
+  remember: rememberUsage,
+  getToken: () => sharedGetValidAccessToken(ffAdapter.storage).catch(() => null),
+});
+
 const KEEP_ALIVE_ALARM = 'hanzo-zap-keepalive';
 try {
   // Even with the background page idled out, the alarm wakes it every 30 s
@@ -2702,7 +2707,9 @@ try {
   browser.alarms.onAlarm.addListener((alarm) => {
     if (alarm.name !== KEEP_ALIVE_ALARM) return;
     zap.tick();
+    void refreshUsage();
   });
+  setTimeout(() => { void refreshUsage(); }, 2000);
 } catch (e) {
   console.warn('[Hanzo] alarms unavailable:', e);
 }
