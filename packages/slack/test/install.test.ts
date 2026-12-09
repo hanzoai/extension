@@ -1,4 +1,5 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -45,15 +46,16 @@ describe('installKey', () => {
 });
 
 describe('HanzoFileInstallationStore', () => {
-  const files: string[] = [];
-  afterEach(async () => {
-    for (const f of files.splice(0)) await fs.rm(f, { force: true });
+  let dir = '';
+  beforeAll(async () => {
+    dir = await fs.mkdtemp(join(tmpdir(), 'hanzo-slack-inst-'));
+  });
+  afterAll(async () => {
+    if (dir) await fs.rm(dir, { recursive: true, force: true });
   });
 
   function newStore(): HanzoFileInstallationStore {
-    const path = join(tmpdir(), `hanzo-slack-inst-${Math.random().toString(36).slice(2)}.json`);
-    files.push(path);
-    return new HanzoFileInstallationStore(path);
+    return new HanzoFileInstallationStore(join(dir, `${randomUUID()}.json`));
   }
 
   it('round-trips an installation', async () => {
@@ -84,5 +86,16 @@ describe('HanzoFileInstallationStore', () => {
     await store.setHanzoToken('T1', { token: 'sk-ws' });
     await store.deleteInstallation({ isEnterpriseInstall: false, teamId: 'T1' } as never);
     expect(await store.getHanzoToken('T1')).toBeUndefined();
+  });
+
+  it('serializes concurrent writes without losing updates', async () => {
+    const store = newStore();
+    await Promise.all([
+      store.storeInstallation({ team: { id: 'T1' } } as unknown as Installation),
+      store.setHanzoToken('T1', { token: 'sk-concurrent', owner: 'hanzo' }),
+    ]);
+    const got = await store.fetchInstallation({ isEnterpriseInstall: false, teamId: 'T1' } as never);
+    expect((got as { team?: { id?: string } }).team?.id).toBe('T1');
+    expect(await store.getHanzoToken('T1')).toEqual({ token: 'sk-concurrent', owner: 'hanzo' });
   });
 });

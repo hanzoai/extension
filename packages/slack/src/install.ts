@@ -7,7 +7,7 @@
  * dependency-free file-backed store (one JSON file, keyed by team/enterprise id)
  * that also holds the Hanzo API token bound to each workspace, so a completion
  * runs under that workspace's own Hanzo identity. Swap the backend (KMS-backed,
- * Postgres, Valkey) by implementing {@link HanzoInstallationStore}.
+ * Postgres, Hanzo KV) by implementing {@link HanzoInstallationStore}.
  *
  * Tokens never leave the server and are never logged.
  */
@@ -67,7 +67,19 @@ export function installKeyFromInstallation(installation: Installation): string {
  * (which does not carry the Hanzo token).
  */
 export class HanzoFileInstallationStore implements HanzoInstallationStore {
+  private dirReady = false;
+  private queue: Promise<void> = Promise.resolve();
+
   constructor(private readonly path: string) {}
+
+  private serialize<T>(fn: () => Promise<T>): Promise<T> {
+    const next = this.queue.then(fn, fn);
+    this.queue = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
 
   private async read(): Promise<StoreFile> {
     let raw: string;
@@ -89,40 +101,53 @@ export class HanzoFileInstallationStore implements HanzoInstallationStore {
   }
 
   private async write(data: StoreFile): Promise<void> {
-    await fs.mkdir(dirname(this.path), { recursive: true });
+    if (!this.dirReady) {
+      await fs.mkdir(dirname(this.path), { recursive: true });
+      this.dirReady = true;
+    }
     await fs.writeFile(this.path, JSON.stringify(data, null, 2), { mode: 0o600 });
   }
 
-  async storeInstallation(installation: Installation): Promise<void> {
-    const data = await this.read();
-    data.installations[installKeyFromInstallation(installation)] = installation;
-    await this.write(data);
+  storeInstallation(installation: Installation): Promise<void> {
+    return this.serialize(async () => {
+      const data = await this.read();
+      data.installations[installKeyFromInstallation(installation)] = installation;
+      await this.write(data);
+    });
   }
 
-  async fetchInstallation(query: InstallationQuery<boolean>): Promise<Installation> {
-    const data = await this.read();
-    const found = data.installations[installKey(query)];
-    if (!found) throw new Error('Installation not found');
-    return found;
+  fetchInstallation(query: InstallationQuery<boolean>): Promise<Installation> {
+    return this.serialize(async () => {
+      const data = await this.read();
+      const found = data.installations[installKey(query)];
+      if (!found) throw new Error('Installation not found');
+      return found;
+    });
   }
 
-  async deleteInstallation(query: InstallationQuery<boolean>): Promise<void> {
-    const data = await this.read();
-    const key = installKey(query);
-    delete data.installations[key];
-    delete data.hanzo[teamOf(key)];
-    await this.write(data);
+  deleteInstallation(query: InstallationQuery<boolean>): Promise<void> {
+    return this.serialize(async () => {
+      const data = await this.read();
+      const key = installKey(query);
+      delete data.installations[key];
+      delete data.hanzo[teamOf(key)];
+      await this.write(data);
+    });
   }
 
-  async setHanzoToken(teamId: string, token: HanzoWorkspaceToken): Promise<void> {
-    const data = await this.read();
-    data.hanzo[teamId] = token;
-    await this.write(data);
+  setHanzoToken(teamId: string, token: HanzoWorkspaceToken): Promise<void> {
+    return this.serialize(async () => {
+      const data = await this.read();
+      data.hanzo[teamId] = token;
+      await this.write(data);
+    });
   }
 
-  async getHanzoToken(teamId: string): Promise<HanzoWorkspaceToken | undefined> {
-    const data = await this.read();
-    return data.hanzo[teamId];
+  getHanzoToken(teamId: string): Promise<HanzoWorkspaceToken | undefined> {
+    return this.serialize(async () => {
+      const data = await this.read();
+      return data.hanzo[teamId];
+    });
   }
 }
 

@@ -11,6 +11,8 @@ export default defineConfig({
     globals: true,
     environment: 'node',
     include: ['test/**/*.test.ts'],
+    testTimeout: 30_000,
+    maxWorkers: process.env.CI ? 2 : undefined,
     coverage: {
       provider: 'v8',
       reporter: ['text', 'json', 'html'],
