@@ -22,7 +22,7 @@ on:
   push:
     tags: ['v*']
   pull_request:
-    paths: ['.github/workflows/release.yml']
+    paths: ['.hanzo/workflows/release.yml']
 
 # A tag's release is built once at a time and never cancelled midway; a newer
 # push to a pull request replaces the run before it.
@@ -223,7 +223,7 @@ jobs:
     permissions:
       contents: write
     env:
-      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GITHUB_TOKEN: ${{ secrets.GH_PAT }}
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -326,12 +326,12 @@ jobs:
   safari:
     needs: release
     if: github.event_name == 'push'
-    runs-on: [macos-arm64]
+    runs-on: [darwin-arm64]
     timeout-minutes: 15
     permissions:
       contents: write
     env:
-      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GITHUB_TOKEN: ${{ secrets.GH_PAT }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
