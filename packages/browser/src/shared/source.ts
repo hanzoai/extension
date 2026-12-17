@@ -15,7 +15,7 @@ import { readOutbox } from './source-usage.js';
 
 export const LINK_KEY = 'hanzo_source_link';
 export const BEAT_KEY = 'hanzo_source_beat';
-export const MESSAGE_PREFIX = 'hanzo-source-heartbeat/1\n';
+export const MESSAGE_PREFIX = 'hanzo-source-heartbeat/2\n';
 export const ALARM = 'hanzo-source-beat';
 /** Alarms fire no more often than every 30 s in MV3 Chrome (120+); the cloud reads 90 s as online. */
 export const ALARM_PERIOD_MINUTES = 0.5;
@@ -86,12 +86,14 @@ export async function detectProviders(has: HasCookie): Promise<SourceProvider[]>
 
 // ── The beat ───────────────────────────────────────────────────────────
 
-/** The exact bytes the device key signs; cloud's beatMessage in apps/source/source.go. */
-export function beatMessage(id: string, b: Beat): Uint8Array {
-  let m = MESSAGE_PREFIX;
-  for (const v of [id, b.at, b.version, b.zap, String(b.busy)]) m += `${v}\n`;
-  for (const p of b.providers) m += `${[p.provider, p.instance, p.kind, p.state, p.plan ?? '', String(p.shared)].join(',')}\n`;
-  return new TextEncoder().encode(m);
+/**
+ * The exact bytes the device key signs: the device id and the hex SHA-256 of the document
+ * as sent; cloud's beatMessage in apps/device/device.go.
+ */
+export async function beatMessage(id: string, doc: string): Promise<Uint8Array> {
+  const sum = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(doc)));
+  const hex = Array.from(sum, (b) => b.toString(16).padStart(2, '0')).join('');
+  return new TextEncoder().encode(`${MESSAGE_PREFIX}${id}\n${hex}\n`);
 }
 
 export function b64url(bytes: ArrayBuffer | Uint8Array): string {
@@ -101,8 +103,8 @@ export function b64url(bytes: ArrayBuffer | Uint8Array): string {
   return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-export async function signBeat(priv: CryptoKey, id: string, b: Beat): Promise<string> {
-  return b64url(await crypto.subtle.sign('Ed25519', priv, beatMessage(id, b) as BufferSource));
+export async function signBeat(priv: CryptoKey, id: string, doc: string): Promise<string> {
+  return b64url(await crypto.subtle.sign('Ed25519', priv, (await beatMessage(id, doc)) as BufferSource));
 }
 
 // ── Device key in IndexedDB ────────────────────────────────────────────
@@ -154,7 +156,7 @@ export interface SourceStatus {
   id?: string;
   interval?: number;
   level?: string;
-  /** Last heartbeat body, verbatim as sent. */
+  /** Last heartbeat document, verbatim as signed and sent. */
   lastBeat?: string;
   lastAt?: string;
   error?: string;
@@ -218,7 +220,7 @@ export function createSource(deps: SourceDeps) {
     const pair = await keyPair();
     const key = b64url(await crypto.subtle.exportKey('raw', pair.publicKey));
     const name = `${deps.browser.split(' ')[0]} (Hanzo extension)`;
-    const r = await call('POST', '/v1/machines', token, JSON.stringify({
+    const r = await call('POST', '/v1/devices', token, JSON.stringify({
       kind: 'browser', name, os: deps.browser, arch: await deps.arch(), version: deps.version, key,
     }));
     if (!r.ok || !r.json?.id) throw new Error(r.json?.error?.message ?? r.json?.error ?? `Link failed (${r.status}).`);
@@ -234,7 +236,7 @@ export function createSource(deps: SourceDeps) {
   async function unlink(): Promise<SourceStatus> {
     const { [LINK_KEY]: l } = await deps.storage.get([LINK_KEY]);
     if (l) {
-      const r = await call('DELETE', `/v1/machines/${encodeURIComponent(l.id)}`, await bearer());
+      const r = await call('DELETE', `/v1/devices/${encodeURIComponent(l.id)}`, await bearer());
       if (!r.ok && r.status !== 404 && r.status !== 410) throw new Error(`Unlink failed (${r.status}).`);
     }
     await forget();
@@ -255,10 +257,11 @@ export function createSource(deps: SourceDeps) {
       if (!token) throw new Error('Signed out of Hanzo.');
       const pair = await keyPair();
       const beat: Beat = { at, version: deps.version, zap: '', providers: await detectProviders(deps.has), busy: 0 };
-      const body = JSON.stringify({ ...beat, sig: await signBeat(pair.privateKey, l.id, beat) });
-      const r = await call('POST', `/v1/machines/${encodeURIComponent(l.id)}/heartbeat`, token, body);
+      const doc = JSON.stringify(beat);
+      const body = JSON.stringify({ beat: doc, sig: await signBeat(pair.privateKey, l.id, doc) });
+      const r = await call('POST', `/v1/devices/${encodeURIComponent(l.id)}/heartbeat`, token, body);
       if (r.status === 410) return await forget();
-      const prev = { body, at };
+      const prev = { body: doc, at };
       if (!r.ok) {
         await deps.storage.set({ [BEAT_KEY]: { ...prev, error: r.json?.error?.message ?? r.json?.error ?? `Heartbeat refused (${r.status}).` } });
         return;

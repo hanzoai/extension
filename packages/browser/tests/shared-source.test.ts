@@ -31,41 +31,24 @@ function memoryKeys(): KeyStore {
 const dec = (u: Uint8Array) => new TextDecoder().decode(u);
 
 describe('heartbeat signing bytes', () => {
-  it('matches the hand-written message for a fixed beat', () => {
-    const bytes = beatMessage(ID, {
-      at: '2026-11-20T10:00:00Z',
-      version: '1.8.4',
-      zap: 'https://mac.example/zap',
-      busy: 0,
-      providers: [
-        { provider: 'claude', instance: 'claude-1', kind: 'login', state: 'ready', plan: 'max', shared: true },
-        { provider: 'openai', instance: 'key-1', kind: 'key', state: 'limited', shared: false },
-      ] as any,
-    });
-    expect(dec(bytes)).toBe(
-      'hanzo-source-heartbeat/1\n' +
-        'src_0123456789abcdef0123456789abcdef\n' +
-        '2026-11-20T10:00:00Z\n' +
-        '1.8.4\n' +
-        'https://mac.example/zap\n' +
-        '0\n' +
-        'claude,claude-1,login,ready,max,true\n' +
-        'openai,key-1,key,limited,,false\n',
+  it('is byte-for-byte the message cloud checks', async () => {
+    // cloud apps/device/dispatch_test.go TestHeartbeatMessageIsByteExact.
+    const bytes = await beatMessage(
+      'dev_0123456789abcdef0123456789abcdef',
+      '{"at":"2026-11-20T10:00:00Z","version":"1.8.4","zap":"","providers":[],"busy":0}',
     );
-  });
-
-  it('with no providers ends after busy', () => {
-    const bytes = beatMessage(ID, { at: 'A', version: 'V', zap: 'https://z', busy: 2, providers: [] });
-    expect(dec(bytes)).toBe(`hanzo-source-heartbeat/1\n${ID}\nA\nV\nhttps://z\n2\n`);
+    expect(dec(bytes)).toBe(
+      'hanzo-source-heartbeat/2\ndev_0123456789abcdef0123456789abcdef\n4981f45477ae97110fc33cc7ef4e46190ce3030f2c3c136beafd9c8b4b508ab2\n',
+    );
   });
 
   it('is signed by the device key and verifies under its public half', async () => {
     const pair = (await crypto.subtle.generateKey('Ed25519', false, ['sign', 'verify'])) as CryptoKeyPair;
-    const beat = { at: '2026-11-20T10:00:00Z', version: '1.9.75', zap: '', busy: 0, providers: [] };
+    const beat = JSON.stringify({ at: '2026-11-20T10:00:00Z', version: '1.9.75', zap: '', busy: 0, providers: [] });
     const sig = await signBeat(pair.privateKey, ID, beat);
     expect(sig).toMatch(/^[A-Za-z0-9_-]{86}$/);
     const raw = Uint8Array.from(atob(sig.replace(/-/g, '+').replace(/_/g, '/') + '=='), (c) => c.charCodeAt(0));
-    expect(await crypto.subtle.verify('Ed25519', pair.publicKey, raw, beatMessage(ID, beat) as BufferSource)).toBe(true);
+    expect(await crypto.subtle.verify('Ed25519', pair.publicKey, raw, (await beatMessage(ID, beat)) as BufferSource)).toBe(true);
     expect(pair.privateKey.extractable).toBe(false);
     await expect(crypto.subtle.exportKey('pkcs8', pair.privateKey)).rejects.toThrow();
   });
@@ -118,7 +101,7 @@ function rig(reply: (url: string, init: RequestInit) => { status: number; body?:
 }
 
 const linkReply = (url: string, init: RequestInit) =>
-  url.endsWith('/v1/machines') && init.method === 'POST'
+  url.endsWith('/v1/devices') && init.method === 'POST'
     ? { status: 201, body: { id: ID, interval: 30, level: 'metadata' } }
     : { status: 200, body: { interval: 30, level: 'metadata', revoked: false } };
 
@@ -140,12 +123,14 @@ describe('link and heartbeat', () => {
     const { source, calls } = rig(linkReply);
     await source.link();
     const hb = calls[1];
-    expect(hb.url).toBe(`https://api.test/v1/machines/${ID}/heartbeat`);
-    const body = JSON.parse(hb.init.body as string);
-    expect(Object.keys(body).sort()).toEqual(['at', 'busy', 'providers', 'sig', 'version', 'zap']);
+    expect(hb.url).toBe(`https://api.test/v1/devices/${ID}/heartbeat`);
+    const sent = JSON.parse(hb.init.body as string);
+    expect(Object.keys(sent).sort()).toEqual(['beat', 'sig']);
+    const body = JSON.parse(sent.beat);
+    expect(Object.keys(body).sort()).toEqual(['at', 'busy', 'providers', 'version', 'zap']);
     expect(body.providers).toEqual([{ provider: 'claude', instance: 'claude-1', kind: 'login', state: 'ready', shared: false }]);
     expect(hb.init.body as string).not.toMatch(/iam-access-token|cookie|token|email|password/i);
-    expect((await source.status()).lastBeat).toBe(hb.init.body);
+    expect((await source.status()).lastBeat).toBe(sent.beat);
   });
 
   it('sends an empty provider list when none is signed in', async () => {
@@ -156,7 +141,7 @@ describe('link and heartbeat', () => {
       fetch: (async (u: string, i: RequestInit) => { calls.push({ url: u, init: i }); const r = linkReply(u, i); return new Response(JSON.stringify(r.body), { status: r.status }); }) as typeof fetch,
     });
     await s2.link();
-    expect(JSON.parse(calls.at(-1)!.init.body as string).providers).toEqual([]);
+    expect(JSON.parse(JSON.parse(calls.at(-1)!.init.body as string).beat).providers).toEqual([]);
     expect(source).toBeDefined();
   });
 
