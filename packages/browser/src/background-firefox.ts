@@ -35,7 +35,7 @@ import {
   firefoxAdapter,
   type BrowserAdapter,
 } from './shared/auth.js';
-import { parseTabId, unwrapEvaluateResult, findActiveTab, createTabOrWindow } from './shared/tab-id.js';
+import { parseTabId, unwrapEvaluateResult, findActiveTab, listTabs, createTabOrWindow } from './shared/tab-id.js';
 import { detail, shrink } from './shared/shrink.js';
 import { DRIVE, drive, driveMessage } from './shared/drive.js';
 import { recordPick } from './shared/inspect.js';
@@ -154,20 +154,20 @@ class HanzoFirefoxExtension {
     }
 
     if (method === 'vault.egressFetch') {
-      const token = params?.token ? String(params.token) : await sharedGetValidAccessToken(firefoxAdapter).catch(() => '');
+      const token = params?.token ? String(params.token) : await getValidAccessToken().catch(() => '');
       return vaultEgressFetch(token || '', params as any);
     }
 
     if (method === 'vault.status') {
       return getVaultStatus(browser, {
         tabId: tabId ?? null,
-        getToken: () => sharedGetValidAccessToken(firefoxAdapter).catch(() => null),
+        getToken: () => getValidAccessToken().catch(() => null),
         org: params?.org ? String(params.org) : undefined,
       });
     }
 
     if (method === 'post.setup') {
-      const token = params?.token ? String(params.token) : await sharedGetValidAccessToken(firefoxAdapter).catch(() => null);
+      const token = params?.token ? String(params.token) : await getValidAccessToken().catch(() => null);
       return setupHanzoPost(browser, {
         tabId: tabId ?? null,
         token,
@@ -190,11 +190,11 @@ class HanzoFirefoxExtension {
         return autofillWithVault(browser, tabId, params as any);
       }
       if (method === 'vault.fillFromKms') {
-        const token = params?.token ? String(params.token) : await sharedGetValidAccessToken(firefoxAdapter).catch(() => '');
+        const token = params?.token ? String(params.token) : await getValidAccessToken().catch(() => '');
         return fillFieldFromKms(browser, tabId, token || '', params as any);
       }
       if (method === 'vault.captureToKms') {
-        const token = params?.token ? String(params.token) : await sharedGetValidAccessToken(firefoxAdapter).catch(() => '');
+        const token = params?.token ? String(params.token) : await getValidAccessToken().catch(() => '');
         return captureFieldToKms(browser, tabId, token || '', params as any);
       }
     }
@@ -203,7 +203,7 @@ class HanzoFirefoxExtension {
     if (DRIVE.has(method)) {
       let targetTabId = tabId;
       if (!targetTabId && method === 'hanzo.navigate' && params.url) {
-        const created = await createTabOrWindow<chrome.tabs.Tab>(browser as any, 'about:blank');
+        const created = await createTabOrWindow<chrome.tabs.Tab>(browser as any);
         targetTabId = created.id;
       }
       if (!targetTabId) throw new Error('No active tab');
@@ -215,7 +215,7 @@ class HanzoFirefoxExtension {
       // Target / Tab management
       // =====================================================================
       case 'Target.getTargets': {
-        const allTabs = await browser.tabs.query({});
+        const allTabs = await listTabs<chrome.tabs.Tab>(browser as any);
         return {
           targetInfos: allTabs.map(t => ({
             targetId: `tab-${t.id}`,
@@ -227,7 +227,8 @@ class HanzoFirefoxExtension {
       }
 
       case 'Target.createTarget': {
-        const newTab = await createTabOrWindow<chrome.tabs.Tab>(browser as any, (params.url as string) || 'about:blank');
+        const url = typeof params.url === 'string' && params.url.trim() ? params.url.trim() : undefined;
+        const newTab = await createTabOrWindow<chrome.tabs.Tab>(browser as any, url);
         return { targetId: `tab-${newTab.id}`, tabId: newTab.id };
       }
 
@@ -272,7 +273,7 @@ class HanzoFirefoxExtension {
 
       case 'hanzo.getTabs':
       case 'hanzo.listTabs': {
-        const tabs = await browser.tabs.query({});
+        const tabs = await listTabs<chrome.tabs.Tab>(browser as any);
         return {
           tabs: tabs.map(t => ({
             id: t.id,
@@ -297,10 +298,15 @@ class HanzoFirefoxExtension {
       // Navigation
       // =====================================================================
       case 'Page.navigate': {
-        const navTabId = tabId ?? (params.url ? (await createTabOrWindow<chrome.tabs.Tab>(browser as any, 'about:blank')).id : undefined);
-        if (!navTabId) throw new Error('No active tab');
-        this.notifyOverlay(navTabId, 'ai.control.status', { text: `Navigating to ${params.url}` });
-        await browser.tabs.update(navTabId, { url: params.url as string });
+        const url = typeof params.url === 'string' && params.url.trim() ? params.url.trim() : '';
+        if (!tabId && url) {
+          const created = await createTabOrWindow<chrome.tabs.Tab>(browser as any, url);
+          if (created.id) this.notifyOverlay(created.id, 'ai.control.status', { text: `Navigating to ${url}` });
+          return { frameId: 'main', tabId: created.id };
+        }
+        if (!tabId) throw new Error('No active tab');
+        this.notifyOverlay(tabId, 'ai.control.status', { text: `Navigating to ${params.url}` });
+        await browser.tabs.update(tabId, { url: params.url as string });
         return { frameId: 'main' };
       }
 
@@ -2707,18 +2713,24 @@ const refreshUsage = createUsageRefresher({
 
 const KEEP_ALIVE_ALARM = 'hanzo-zap-keepalive';
 try {
-  // Even with the background page idled out, the alarm wakes it every 30 s
-  // and restarts the reconciler's clock.
-  browser.alarms.create(KEEP_ALIVE_ALARM, { periodInMinutes: 0.5 });
+  // Register listener synchronously at top-level before creating the alarm
+  // so Firefox MV3 wakes the event page reliably even when only about: pages
+  // are open (no content-script keepalive port).
   browser.alarms.onAlarm.addListener((alarm) => {
     if (alarm.name !== KEEP_ALIVE_ALARM) return;
     zap.tick();
     void refreshUsage();
   });
+  browser.alarms.create(KEEP_ALIVE_ALARM, { periodInMinutes: 0.5 });
   setTimeout(() => { void refreshUsage(); }, 2000);
 } catch (e) {
   console.warn('[Hanzo] alarms unavailable:', e);
 }
+
+// Wake & reconcile ZAP immediately whenever the browser starts or opens a window/tab.
+try { browser.runtime.onStartup?.addListener(() => { zap.tick(); }); } catch {}
+try { browser.windows?.onCreated?.addListener(() => { zap.tick(); }); } catch {}
+try { browser.tabs?.onCreated?.addListener(() => { zap.tick(); }); } catch {}
 
 // End active session when the controlled tab closes.
 browser.tabs.onRemoved.addListener((tabId) => {

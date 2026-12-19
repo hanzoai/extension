@@ -1,7 +1,7 @@
 // CDP Bridge for hanzo-mcp Browser Tool Integration
 // Enables Playwright to control browser via Chrome DevTools Protocol
 import { ActionRateLimiter, debugLog, loadDebugFlagFromStorage } from './runtime-guard';
-import { parseTabId, findActiveTab, createTabOrWindow } from './shared/tab-id.js';
+import { parseTabId, findActiveTab, listTabs, createTabOrWindow } from './shared/tab-id.js';
 import { pickEvaluable, wrapEvaluable } from './shared/evaluable.js';
 import { detail, shrink } from './shared/shrink.js';
 import { DRIVE, drive } from './shared/drive.js';
@@ -506,12 +506,13 @@ export class CDPBridge {
 
         case 'hanzo.getTabs':
         case 'hanzo.listTabs': {
-          const tabs = await chrome.tabs.query({});
+          const tabs = await listTabs<chrome.tabs.Tab>(chrome as any);
           return { id, result: { tabs: tabs.map((t) => ({ id: t.id, url: t.url, title: t.title, active: t.active })) } };
         }
 
         case 'Target.createTarget': {
-          const tab = await createTabOrWindow<chrome.tabs.Tab>(chrome as any, params?.url || 'about:blank');
+          const url = typeof params?.url === 'string' && params.url.trim() ? params.url.trim() : undefined;
+          const tab = await createTabOrWindow<chrome.tabs.Tab>(chrome as any, url);
           return { id, result: { targetId: `tab-${tab.id}`, tabId: tab.id } };
         }
 
@@ -592,7 +593,7 @@ export class CDPBridge {
       let tabId: number | null = parseTabId(params?.tabId ?? params?.targetId)
         ?? await this.getActiveTabId().catch(() => null);
       if (tabId === null && (method === 'hanzo.navigate' || method === 'Page.navigate') && params?.url) {
-        const created = await createTabOrWindow<chrome.tabs.Tab>(chrome as any, 'about:blank');
+        const created = await createTabOrWindow<chrome.tabs.Tab>(chrome as any);
         tabId = created.id ?? null;
       }
       if (tabId === null) throw new Error('No active tab');
@@ -873,7 +874,7 @@ export class CDPBridge {
   }
   
   private async getTargets(): Promise<{ targetInfos: any[] }> {
-    const tabs = await chrome.tabs.query({});
+    const tabs = await listTabs<chrome.tabs.Tab>(chrome as any);
     return {
       targetInfos: tabs.map((tab) => ({
         targetId: `tab-${tab.id}`,

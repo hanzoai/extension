@@ -443,4 +443,65 @@ describe('native messaging', () => {
     expect(s2.connected).toBe(false);
     expect(s2.mcpConsumers).toBe(0);
   });
+
+  it('isolates dispatch errors without dropping the ZAP native link', async () => {
+    const s = newZapState('browser/firefox-4dec');
+    const failingOpts: ZapOpts = {
+      ...opts(),
+      dispatch: async () => { throw new Error('An unexpected error occurred'); },
+    };
+    ensureZap(s, failingOpts);
+    const port = FakePort.last!;
+    port.recv(WELCOME, 'zapd', ID);
+    port.recv(PROVIDERS, 'zapd', ID, providers([ID]));
+    expect(s.connected).toBe(true);
+
+    const cmd: number[] = [];
+    const put = (x: string) => { const b = new TextEncoder().encode(x); cmd.push(b.length & 0xff, b.length >> 8, ...b); };
+    put('Target.createTarget');
+    cmd.push(0, 0);
+    port.recv(ROUTE, 'mcp/ra/hanzo-1', ID, new Uint8Array(cmd));
+    await vi.waitFor(() => expect(port.sent.find((f) => f.t === RESPONSE)).toBeTruthy());
+    const resp = port.sent.find((f) => f.t === RESPONSE)!;
+    expect(new TextDecoder().decode(resp.payload)).toBe('ERR:An unexpected error occurred');
+    expect(s.connected).toBe(true);
+    expect(s.socket).not.toBeNull();
+  });
+
+  it('reads Firefox port.error on disconnect and joins via browser.runtime when chrome is absent', () => {
+    delete (globalThis as any).chrome;
+    const getPlatformInfo = vi.fn(async () => ({ os: 'mac' }));
+    let lastBrowserPort: any;
+    (globalThis as any).browser = {
+      runtime: {
+        getPlatformInfo,
+        connectNative: (n: string) => {
+          const p = new FakePort(n) as any;
+          p.error = null;
+          lastBrowserPort = p;
+          return p;
+        },
+      },
+    };
+    try {
+      const s = newZapState('browser/firefox-4dec');
+      ensureZap(s, opts());
+      expect(lastBrowserPort.name).toBe('ai.hanzo.zap');
+      lastBrowserPort.recv(WELCOME, 'zapd', ID);
+      lastBrowserPort.recv(PROVIDERS, 'zapd', ID, providers([ID]));
+      expect(s.connected).toBe(true);
+
+      // Heartbeat invokes runtime.getPlatformInfo() to reset Firefox MV3 idle timer.
+      vi.advanceTimersByTime(20_000);
+      expect(getPlatformInfo).toHaveBeenCalledTimes(1);
+
+      // Disconnect with Firefox's port.error (no chrome.runtime.lastError).
+      lastBrowserPort.error = { message: 'An unexpected error occurred' };
+      (lastBrowserPort as any).onDisc?.();
+      expect(s.connected).toBe(false);
+      expect(logs.at(-1)).toContain('An unexpected error occurred');
+    } finally {
+      delete (globalThis as any).browser;
+    }
+  });
 });
