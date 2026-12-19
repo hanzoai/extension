@@ -313,7 +313,13 @@ function onFrame(state: ZapState, link: Link, f: Frame, opts: ZapOpts) {
       break;
     case PROVIDERS: {
       state.probedAt = 0;
-      const providers = decodeProviders(f.payload);
+      let providers: Provider[];
+      try {
+        providers = decodeProviders(f.payload);
+      } catch {
+        lost(state, opts, 'malformed PROVIDERS frame');
+        return;
+      }
       const mine = providers.find((p) => p.id === state.providerId);
       const mcpCount = providers.filter((p) => p.id.startsWith('mcp/') || p.role === 2).length;
       if (!!mine !== state.connected) {
@@ -364,8 +370,25 @@ function unb64(s: string): Uint8Array {
 
 /** The browser's native messaging API, where this build has one. */
 function nativeApi(): ((name: string) => any) | null {
-  const rt = (globalThis as any).chrome?.runtime;
+  const g = globalThis as any;
+  const rt = typeof g.chrome?.runtime?.connectNative === 'function'
+    ? g.chrome.runtime
+    : g.browser?.runtime;
   return rt && typeof rt.connectNative === 'function' ? rt.connectNative.bind(rt) : null;
+}
+
+/** Reset Firefox MV3's 30s event-page idle timer on each heartbeat so
+ *  `hanzo-zap-host` is not torn down when only `about:` tabs are open and no
+ *  content-script keepalive port exists. */
+function touchRuntime(): void {
+  try {
+    const g = globalThis as any;
+    const rt = g.browser?.runtime ?? g.chrome?.runtime;
+    if (typeof rt?.getPlatformInfo === 'function') {
+      const res = rt.getPlatformInfo();
+      if (res && typeof res.catch === 'function') res.catch(() => {});
+    }
+  } catch {}
 }
 
 /** Join over native messaging. Returns false when this browser has no helper
@@ -407,9 +430,16 @@ function connectNative(state: ZapState, opts: ZapOpts): boolean {
     onFrame(state, link, f, opts);
   });
 
-  port.onDisconnect.addListener(() => {
+  port.onDisconnect.addListener((disconnectedPort?: any) => {
     if (state.socket !== link) return;
-    const why = String((globalThis as any).chrome?.runtime?.lastError?.message || '');
+    const g = globalThis as any;
+    const why = String(
+      disconnectedPort?.error?.message ||
+      port?.error?.message ||
+      g.chrome?.runtime?.lastError?.message ||
+      g.browser?.runtime?.lastError?.message ||
+      '',
+    );
     // The host closed before the router said a word: missing, forbidden, or
     // started and gone at once (a stale manifest, a sandbox that cannot exec
     // it). Either way this browser's way in is the door.
@@ -548,7 +578,11 @@ async function answer(state: ZapState, link: Link, f: Frame, opts: ZapOpts) {
     out = enc.encode('ERR:' + (e?.message || String(e)));
   }
   if (state.socket === link) {
-    try { send(link, RESPONSE, f.from, out); } catch {}
+    try {
+      send(link, RESPONSE, f.from, out);
+    } catch {
+      lost(state, opts, 'response send failed');
+    }
   }
 }
 
@@ -585,12 +619,14 @@ export function ensureZap(state: ZapState, opts: ZapOpts): void {
     schedule(state, opts, DEAF_MS);
     return;
   }
+  touchRuntime();
   try {
     if (!state.connected) send(link, HELLO, '', encodeHello(ROLE_PROVIDER, opts.brand, opts.caps), state.providerId);
     if (!state.probedAt) state.probedAt = Date.now();
     send(link, PROVIDERS_LIST, '');
   } catch {
-    drop(state);
+    lost(state, opts, 'heartbeat send failed');
+    return;
   }
   schedule(state, opts, HEARTBEAT_MS);
 }

@@ -3,6 +3,7 @@ import {
   parseTabId,
   tabTarget,
   unwrapEvaluateResult,
+  listTabs,
   findActiveTab,
   createTabOrWindow,
 } from '../src/shared/tab-id.js';
@@ -268,5 +269,118 @@ describe('createTabOrWindow', () => {
     await expect(createTabOrWindow({ tabs: { create: createTab } })).rejects.toThrow(
       'No current window',
     );
+  });
+
+  it('omits url when blank or about:blank so Firefox never rejects with Illegal URL', async () => {
+    const createTab = vi.fn(async () => {
+      throw new Error('An unexpected error occurred');
+    });
+    const createWin = vi.fn(async (opts: { url?: string }) => ({
+      id: 77,
+      tabs: [{ id: 701, url: opts.url ?? 'about:blank' }],
+    }));
+    const tab = await createTabOrWindow(
+      { tabs: { create: createTab }, windows: { create: createWin } },
+      'about:blank',
+    );
+    expect(tab.id).toBe(701);
+    expect(createTab).toHaveBeenCalledWith({});
+    expect(createWin).toHaveBeenCalledWith({});
+  });
+
+  it('retries tabs.create against an existing normal window when Firefox topmost window fails', async () => {
+    const createTab = vi.fn(async (opts: { url?: string; windowId?: number }) => {
+      if (!opts.windowId) throw new Error('An unexpected error occurred');
+      return { id: 303, url: opts.url, windowId: opts.windowId };
+    });
+    const getAll = vi.fn(async () => [
+      { id: 1, type: 'popup' },
+      { id: 2, type: 'normal' },
+    ]);
+    const createWin = vi.fn();
+    const tab = await createTabOrWindow(
+      { tabs: { create: createTab }, windows: { getAll, create: createWin } },
+      'https://factory.hanzo.ai/',
+    );
+    expect(tab).toEqual({ id: 303, url: 'https://factory.hanzo.ai/', windowId: 2 });
+    expect(createTab).toHaveBeenCalledWith({ url: 'https://factory.hanzo.ai/', windowId: 2 });
+    expect(createWin).not.toHaveBeenCalled();
+  });
+
+  it('falls back to windows.create when Firefox returns "An unexpected error occurred" with 0 normal windows', async () => {
+    const createTab = vi.fn(async () => {
+      throw new Error('An unexpected error occurred');
+    });
+    const getAll = vi.fn(async () => []);
+    const createWin = vi.fn(async ({ url }: { url?: string }) => ({
+      id: 88,
+      tabs: [{ id: 808, url }],
+    }));
+    const tab = await createTabOrWindow(
+      { tabs: { create: createTab }, windows: { getAll, create: createWin } },
+      'https://factory.hanzo.ai/',
+    );
+    expect(tab).toEqual({ id: 808, url: 'https://factory.hanzo.ai/' });
+    expect(createWin).toHaveBeenCalledWith({ url: 'https://factory.hanzo.ai/' });
+  });
+
+  it('surfaces an actionable Private Window error when Firefox blocks both tabs.create and windows.create', async () => {
+    const createTab = vi.fn(async () => {
+      throw new Error('An unexpected error occurred');
+    });
+    const createWin = vi.fn(async () => {
+      throw new Error('An unexpected error occurred');
+    });
+    await expect(
+      createTabOrWindow(
+        {
+          tabs: { create: createTab },
+          windows: { create: createWin, getAll: vi.fn(async () => []) },
+          extension: { isAllowedIncognitoAccess: async () => false },
+        },
+        'https://factory.hanzo.ai/',
+      ),
+    ).rejects.toThrow(/Run in Private Windows/);
+  });
+});
+
+describe('listTabs and windows.getAll fallback', () => {
+  it('returns about: tabs directly when tabs.query({}) reports them', async () => {
+    const aboutTabs = [
+      { id: 1, title: 'Settings', url: 'about:preferences', active: false },
+      { id: 2, title: 'Add-ons Manager', url: 'about:addons', active: true },
+    ];
+    const query = vi.fn(async () => aboutTabs);
+    const tabs = await listTabs({ tabs: { query } });
+    expect(tabs).toEqual(aboutTabs);
+  });
+
+  it('falls back to windows.getAll({ populate: true }) when tabs.query({}) returns empty', async () => {
+    const query = vi.fn(async () => []);
+    const getAll = vi.fn(async () => [
+      {
+        id: 10,
+        type: 'normal',
+        tabs: [
+          { id: 11, title: 'Settings', url: 'about:preferences', active: false },
+          { id: 12, title: 'Add-ons Manager', url: 'about:addons', active: true },
+        ],
+      },
+    ]);
+    const tabs = await listTabs({ tabs: { query }, windows: { getAll } });
+    expect(tabs).toHaveLength(2);
+    expect(tabs[1].url).toBe('about:addons');
+
+    const active = await findActiveTab({ tabs: { query }, windows: { getAll } });
+    expect(active?.id).toBe(12);
+    expect(active?.url).toBe('about:addons');
+  });
+
+  it('returns empty array when zero windows/tabs exist', async () => {
+    const tabs = await listTabs({
+      tabs: { query: vi.fn(async () => []) },
+      windows: { getAll: vi.fn(async () => []) },
+    });
+    expect(tabs).toEqual([]);
   });
 });

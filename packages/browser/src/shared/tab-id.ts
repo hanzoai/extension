@@ -62,6 +62,52 @@ export interface TabLike {
   favIconUrl?: string;
 }
 
+export interface WindowLike<T extends TabLike = TabLike> {
+  id?: number;
+  type?: string;
+  focused?: boolean;
+  incognito?: boolean;
+  tabs?: T[];
+}
+
+function isValidTabId(id: unknown): id is number {
+  return typeof id === 'number' && Number.isFinite(id);
+}
+
+/**
+ * List all accessible tabs, falling back to `windows.getAll({ populate: true })`
+ * if `tabs.query({})` returns empty or throws (e.g. Firefox edge states when
+ * switching window focus or querying across window types).
+ */
+export async function listTabs<T extends TabLike = TabLike>(api: {
+  tabs: { query: (q: Record<string, unknown>) => Promise<T[]> | T[] };
+  windows?: {
+    getAll?: (q?: Record<string, unknown>) => Promise<WindowLike<T>[]> | WindowLike<T>[];
+  };
+}): Promise<T[]> {
+  try {
+    const tabs = await api.tabs.query({});
+    if (tabs?.length) return tabs;
+  } catch {
+    // Fall through to windows.getAll.
+  }
+  if (api.windows?.getAll) {
+    try {
+      const wins = await api.windows.getAll({ populate: true });
+      const out: T[] = [];
+      for (const w of wins || []) {
+        for (const t of w?.tabs || []) {
+          if (isValidTabId(t?.id)) out.push(t);
+        }
+      }
+      if (out.length) return out;
+    } catch {
+      // No accessible windows/tabs.
+    }
+  }
+  return [];
+}
+
 /**
  * Find an accessible active tab even when the focused window is not a normal
  * browser window (e.g. detached DevTools, extension popup, or another macOS
@@ -71,6 +117,9 @@ export interface TabLike {
  */
 export async function findActiveTab<T extends TabLike = TabLike>(api: {
   tabs: { query: (q: Record<string, unknown>) => Promise<T[]> | T[] };
+  windows?: {
+    getAll?: (q?: Record<string, unknown>) => Promise<WindowLike<T>[]> | WindowLike<T>[];
+  };
 }): Promise<T | null> {
   const queries: Array<Record<string, unknown>> = [
     { active: true, currentWindow: true },
@@ -81,49 +130,122 @@ export async function findActiveTab<T extends TabLike = TabLike>(api: {
   for (const q of queries) {
     try {
       const tabs = await api.tabs.query(q);
-      const found = tabs?.find((t) => typeof t?.id === 'number' && Number.isFinite(t.id));
+      const found = tabs?.find((t) => isValidTabId(t?.id));
       if (found) return found;
     } catch {
       // Try the next broader query.
+    }
+  }
+  if (api.windows?.getAll) {
+    try {
+      const wins = await api.windows.getAll({ populate: true });
+      const normalTabs = (wins || [])
+        .filter((w) => w?.type === undefined || w.type === 'normal')
+        .flatMap((w) => w?.tabs || [])
+        .filter((t) => isValidTabId(t?.id));
+      const normalActive = normalTabs.find((t) => t.active);
+      if (normalActive) return normalActive;
+      if (normalTabs[0]) return normalTabs[0];
+      const anyTab = (wins || []).flatMap((w) => w?.tabs || []).find((t) => isValidTabId(t?.id));
+      if (anyTab) return anyTab;
+    } catch {
+      // No accessible windows.
     }
   }
   return null;
 }
 
 /**
- * Open a tab at `url`, falling back to `windows.create({ url })` when the
- * browser has zero open windows (common on macOS after closing the last window
- * while the browser process remains connected to ZAP).
+ * Open a tab at `url`, handling Firefox and macOS edge cases:
+ *  - Omits `url` when blank/`about:blank` (Firefox rejects `about:blank` in
+ *    `windows.create` and some `tabs.create` contexts with "Illegal URL").
+ *  - When `tabs.create` fails because the topmost window is non-normal or an
+ *    inaccessible Private Window, retries targeting an existing normal window
+ *    via `windows.getAll` before spawning a new window.
+ *  - Falls back to `windows.create` when zero accessible normal windows exist.
+ *  - Surfaces an actionable message if Firefox blocks Private Window access.
  */
 export async function createTabOrWindow<T extends TabLike = TabLike>(
   api: {
     tabs: {
-      create: (opts: { url: string }) => Promise<T> | T;
+      create: (opts: { url?: string; windowId?: number }) => Promise<T> | T;
       query?: (q: Record<string, unknown>) => Promise<T[]> | T[];
     };
     windows?: {
-      create: (opts: { url: string }) => Promise<{ id?: number; tabs?: T[] } | undefined>;
+      create?: (opts: { url?: string }) => Promise<WindowLike<T> | undefined>;
+      getAll?: (q?: Record<string, unknown>) => Promise<WindowLike<T>[]> | WindowLike<T>[];
+    };
+    extension?: {
+      isAllowedIncognitoAccess?: () => Promise<boolean> | boolean;
     };
   },
-  url = 'about:blank',
+  url?: string,
 ): Promise<T> {
+  const trimmed = typeof url === 'string' ? url.trim() : '';
+  const isBlank = !trimmed || trimmed === 'about:blank';
+  const baseOpts: { url?: string } = isBlank ? {} : { url: trimmed };
+
   let tabErr: unknown;
   try {
-    const tab = await api.tabs.create({ url });
-    if (tab && typeof tab.id === 'number' && Number.isFinite(tab.id)) return tab;
+    const tab = await api.tabs.create(baseOpts);
+    if (tab && isValidTabId(tab.id)) return tab;
   } catch (err) {
     tabErr = err;
   }
-  if (api.windows?.create) {
-    const win = await api.windows.create({ url });
-    const first = win?.tabs?.find((t) => typeof t?.id === 'number' && Number.isFinite(t.id));
-    if (first) return first;
-    if (win?.id !== undefined && api.tabs.query) {
-      const tabs = await api.tabs.query({ windowId: win.id });
-      const found = tabs?.find((t) => typeof t?.id === 'number' && Number.isFinite(t.id));
-      if (found) return found;
+
+  // Firefox targets the topmost window when windowId is omitted. If that
+  // window is Private (without access) or non-normal (DevTools/popup), retry
+  // explicitly against an accessible normal window before opening a new one.
+  if (api.windows?.getAll) {
+    try {
+      let wins = await api.windows.getAll({ windowTypes: ['normal'] });
+      if (!wins?.length) wins = await api.windows.getAll();
+      const normal = wins?.find(
+        (w) => (w?.type === undefined || w.type === 'normal') && isValidTabId(w?.id),
+      );
+      if (normal?.id !== undefined) {
+        const tab = await api.tabs.create({ ...baseOpts, windowId: normal.id });
+        if (tab && isValidTabId(tab.id)) return tab;
+      }
+    } catch {
+      // Fall through to windows.create.
     }
   }
+
+  let winErr: unknown;
+  if (api.windows?.create) {
+    try {
+      const win = await api.windows.create(baseOpts);
+      const first = win?.tabs?.find((t) => isValidTabId(t?.id));
+      if (first) return first;
+      if (win?.id !== undefined && api.tabs.query) {
+        const tabs = await api.tabs.query({ windowId: win.id });
+        const found = tabs?.find((t) => isValidTabId(t?.id));
+        if (found) return found;
+      }
+    } catch (err) {
+      winErr = err;
+    }
+  }
+
+  // When Firefox is in permanent Private Browsing without private-window
+  // permission, both tabs.create and windows.create fail with an opaque
+  // "An unexpected error occurred". Surface the actionable fix.
+  if (api.extension?.isAllowedIncognitoAccess) {
+    let allowed = true;
+    try {
+      allowed = Boolean(await api.extension.isAllowedIncognitoAccess());
+    } catch {
+      allowed = true;
+    }
+    if (!allowed) {
+      throw new Error(
+        'Cannot open tab: Firefox blocked extension access to Private Windows. Enable "Run in Private Windows" for Hanzo AI in about:addons, or open a non-private window.',
+      );
+    }
+  }
+
+  if (winErr instanceof Error) throw winErr;
   if (tabErr instanceof Error) throw tabErr;
   throw new Error('Failed to create tab');
 }

@@ -329,11 +329,19 @@ describe('Tabs are chrome.tabs on both browsers', () => {
       expect(src).toMatch(/targetId: `tab-\$\{\w+\.id\}`/);
     });
 
-    it(`${name} uses findActiveTab and createTabOrWindow for zero-window resilience`, () => {
+    it(`${name} uses listTabs, findActiveTab and createTabOrWindow for zero-window resilience`, () => {
+      expect(src).toMatch(/listTabs/);
       expect(src).toMatch(/findActiveTab/);
       expect(src).toMatch(/createTabOrWindow/);
     });
   }
+
+  it('Firefox registers alarms.onAlarm before alarms.create for MV3 wake reliability', () => {
+    const onAlarmIdx = firefoxBg.indexOf('browser.alarms.onAlarm.addListener');
+    const createIdx = firefoxBg.indexOf('browser.alarms.create(KEEP_ALIVE_ALARM');
+    expect(onAlarmIdx).toBeGreaterThan(0);
+    expect(createIdx).toBeGreaterThan(onAlarmIdx);
+  });
 });
 
 describe('Keepalive port survives the back/forward cache', () => {

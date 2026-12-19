@@ -1,6 +1,6 @@
 {
   "name": "@hanzo/browser-extension",
-  "version": "1.9.80",
+  "version": "1.9.81",
   "description": "Hanzo AI Browser Extension",
   "scripts": {
     "build": "node src/build.js",
