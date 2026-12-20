@@ -641,6 +641,10 @@ async function handleMessage(request: any, sender: chrome.runtime.MessageSender,
     }
 
     // --- Auth (Hanzo IAM OAuth2 + PKCE) ---
+    case 'auth.pendingLogin':
+      sendResponse({ success: true });
+      break;
+
     case 'auth.login':
       try {
         const user = await auth.login();

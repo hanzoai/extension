@@ -21,6 +21,7 @@ import { estimateMessageTokens, pickModelForTokenBudget, zenModels } from './run
 import type { AgentState } from './shared/agent.js';
 import { follow as followThread, reset as resetThread, send as sendTurn, stop as stopTurn } from './shared/chat.js';
 import { providerMetaLine, renderUsageRows, type ProviderUsageLike } from './shared/usage-format.js';
+import { requestHanzoHostPermissions } from './shared/host-permissions.js';
 
 declare const browser: typeof chrome & {
   sidebarAction?: {
@@ -161,9 +162,14 @@ document.addEventListener('DOMContentLoaded', () => {
   orgPillBtn?.addEventListener('click', (e) => {
     e.stopPropagation();
     if (!isAuthenticated) {
-      chrome.runtime.sendMessage({ action: 'auth.login' }, () => {
-        void chrome.runtime.lastError;
-        checkAuth();
+      const permPromise = requestHanzoHostPermissions();
+      chrome.runtime.sendMessage({ action: 'auth.pendingLogin' }, () => { void chrome.runtime.lastError; });
+      void permPromise.then((granted) => {
+        if (!granted) return;
+        chrome.runtime.sendMessage({ action: 'auth.login' }, () => {
+          void chrome.runtime.lastError;
+          checkAuth();
+        });
       });
       return;
     }
@@ -273,14 +279,29 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   loginBtn?.addEventListener('click', () => {
+    const permPromise = requestHanzoHostPermissions();
+    const bannerText = loginSection?.querySelector('.login-banner-text') as HTMLElement | null;
     (loginBtn as HTMLButtonElement).disabled = true;
     loginBtn.textContent = 'Signing in...';
-    chrome.runtime.sendMessage({ action: 'auth.login' }, (response) => {
-      (loginBtn as HTMLButtonElement).disabled = false;
-      loginBtn.textContent = 'Sign in';
-      if (response?.success) {
-        checkAuth();
+    chrome.runtime.sendMessage({ action: 'auth.pendingLogin' }, () => { void chrome.runtime.lastError; });
+    void permPromise.then((granted) => {
+      if (!granted) {
+        (loginBtn as HTMLButtonElement).disabled = false;
+        loginBtn.textContent = 'Sign in';
+        if (bannerText) bannerText.textContent = 'Allow hanzo.ai site permission to sign in.';
+        return;
       }
+      chrome.runtime.sendMessage({ action: 'auth.login' }, (response) => {
+        const lastErr = chrome.runtime.lastError?.message;
+        (loginBtn as HTMLButtonElement).disabled = false;
+        loginBtn.textContent = 'Sign in';
+        if (response?.success) {
+          if (bannerText) bannerText.textContent = 'Sign in to chat with Hanzo.';
+          checkAuth();
+        } else if (bannerText) {
+          bannerText.textContent = response?.error || lastErr || 'Sign in failed — please try again.';
+        }
+      });
     });
   });
 
@@ -1190,14 +1211,25 @@ document.addEventListener('DOMContentLoaded', () => {
     else linkedMount = mountMachines(linkedMachines, options);
   }
 
-  linkedLink.addEventListener('click', async () => {
-    linkedLink.disabled = true;
-    if (!isAuthenticated) await toBackground({ action: 'auth.login' });
-    const r = await toBackground({ action: 'source.link' });
-    linkedLink.disabled = false;
-    await checkAuth();
-    await drawLinked();
-    if (!r?.success) linkedStatus.textContent = r?.error ?? 'Link failed.';
+  linkedLink.addEventListener('click', () => {
+    const permPromise = !isAuthenticated ? requestHanzoHostPermissions() : Promise.resolve(true);
+    void (async () => {
+      linkedLink.disabled = true;
+      if (!isAuthenticated) {
+        const granted = await permPromise;
+        if (!granted) {
+          linkedLink.disabled = false;
+          linkedStatus.textContent = 'Allow hanzo.ai site permission to link.';
+          return;
+        }
+        await toBackground({ action: 'auth.login' });
+      }
+      const r = await toBackground({ action: 'source.link' });
+      linkedLink.disabled = false;
+      await checkAuth();
+      await drawLinked();
+      if (!r?.success) linkedStatus.textContent = r?.error ?? 'Link failed.';
+    })();
   });
 
   linkedUnlink.addEventListener('click', async () => {

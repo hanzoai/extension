@@ -17,6 +17,7 @@ import guiConfig from '@hanzo/ui/gui-config';
 import { AnswerEngine } from './answer/AnswerEngine.js';
 import type { RailUser } from './answer/Rail.js';
 import { STORAGE_KEYS } from './shared/config.js';
+import { requestHanzoHostPermissions } from './shared/host-permissions.js';
 
 declare const browser: typeof chrome;
 const runtime: typeof chrome = (globalThis as any).browser ?? (globalThis as any).chrome;
@@ -106,7 +107,10 @@ function boot() {
   }
 
   async function signIn(): Promise<void> {
+    const permPromise = requestHanzoHostPermissions();
     try {
+      const granted = await permPromise;
+      if (!granted) return;
       const resp: any = await runtime.runtime.sendMessage({ action: 'auth.login' });
       if (resp?.success) {
         currentUser = resp.user || { name: 'Signed in' };

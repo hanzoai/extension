@@ -15,6 +15,9 @@
     "nativeMessaging"
   ],
   "host_permissions": [
+    "https://hanzo.ai/*",
+    "https://*.hanzo.ai/*",
+    "https://api.hanzo.ai/*",
     "http://localhost/*",
     "https://localhost/*",
     "https://claude.ai/*",
