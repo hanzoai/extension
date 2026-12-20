@@ -1636,6 +1636,35 @@ const IAM_V1 = `${IAM_API}${IAM_API_PATH}`;
 // Auth: all PKCE, token storage, and IAM logic lives in shared/auth.ts
 const ffAdapter: BrowserAdapter = firefoxAdapter();
 
+// In Firefox MV3, calling permissions.request() from a popup closes the popup
+// when the permission doorhanger opens. Track an explicit recent sign-in click
+// so granting the permission immediately resumes the OAuth tab.
+let pendingLoginUntil = 0;
+
+if (browser.permissions?.onAdded?.addListener) {
+  browser.permissions.onAdded.addListener((added: any) => {
+    const origins: string[] = Array.isArray(added?.origins) ? added.origins : [];
+    const coversHanzo = origins.some(
+      (o) => o === '<all_urls>' || o.includes('hanzo.ai'),
+    );
+    if (coversHanzo && Date.now() <= pendingLoginUntil) {
+      pendingLoginUntil = 0;
+      void sharedLogin(ffAdapter).catch((e) => {
+        console.warn('[Hanzo] Deferred login after permission grant failed:', e?.message || e);
+      });
+    }
+  });
+}
+
+// Intercept OAuth callback navigations even if the MV3 event page suspended
+// while the user was completing login on hanzo.ai (parity with Chrome background.ts).
+browser.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  const candidateUrl = changeInfo.url || tab?.url || (tab as any)?.pendingUrl;
+  if (candidateUrl) {
+    void sharedCompletePendingAuthCallback(ffAdapter, candidateUrl, tabId).catch(() => {});
+  }
+});
+
 async function getValidAccessToken(): Promise<string | null> {
   return sharedGetValidAccessToken(ffAdapter.storage);
 }
@@ -1666,7 +1695,13 @@ browser.runtime.onMessage.addListener((request: any, sender: any, sendResponse: 
       // =======================================================================
       // Auth (Hanzo IAM OAuth2 + PKCE)
       // =======================================================================
+      case 'auth.pendingLogin':
+        pendingLoginUntil = Date.now() + 60_000;
+        sendResponse({ success: true });
+        break;
+
       case 'auth.login':
+        pendingLoginUntil = 0;
         try {
           const user = await sharedLogin(ffAdapter);
           sendResponse({ success: true, user });

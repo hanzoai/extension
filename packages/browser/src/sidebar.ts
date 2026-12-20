@@ -13,6 +13,7 @@ import { follow, reset, send, stop } from './shared/chat.js';
 import { renderUsageRows, type ProviderUsageLike } from './shared/usage-format.js';
 import type { AgentState } from './shared/agent.js';
 import { Chat } from './Chat.js';
+import { requestHanzoHostPermissions } from './shared/host-permissions.js';
 
 // Hanzo AI Browser Extension Sidebar — Chat + Tools + Settings
 //
@@ -276,10 +277,16 @@ class HanzoSidebar {
 
   async login() {
     if (this.authInFlight) return;
+    const permPromise = requestHanzoHostPermissions();
     this.authInFlight = true;
     this.paint();
 
     try {
+      const granted = await permPromise;
+      if (!granted) {
+        this.showError('Allow hanzo.ai site permission to sign in.');
+        return;
+      }
       const response = await chrome.runtime.sendMessage({ action: 'auth.login' });
       if (response?.success) {
         this.setUser(response.user);
